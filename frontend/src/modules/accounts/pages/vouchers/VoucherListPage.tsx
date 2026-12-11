@@ -250,6 +250,20 @@ export const VoucherListPage: React.FC = () => {
       { header: "Voucher No", accessor: (v: Voucher) => v.voucherNo },
       { header: "Type", accessor: (v: Voucher) => v.type },
       { header: "Date", accessor: (v: Voucher) => formatDate(v.date) },
+      {
+        header: "Debit Ledger",
+        accessor: (v: Voucher) => {
+          const debitItem = v.items.find((i) => i.debitLedger) || v.items.find((i) => Number(i.debitAmount) > 0) || v.items[0];
+          return debitItem?.debitLedger?.name || debitItem?.creditLedger?.name || "-";
+        },
+      },
+      {
+        header: "Credit Ledger",
+        accessor: (v: Voucher) => {
+          const creditItem = v.items.find((i) => i.creditLedger) || v.items.find((i) => Number(i.creditAmount) > 0) || v.items[1] || v.items[0];
+          return creditItem?.creditLedger?.name || creditItem?.debitLedger?.name || "-";
+        },
+      },
       { header: "Invoice No", accessor: (v: Voucher) => v.refDoc?.invoiceNo || "-" },
       { header: "GRN/PO Ref", accessor: (v: Voucher) => getGrnRef(v) },
       { header: "Supplier/Customer", accessor: (v: Voucher) => getPartyName(v) },

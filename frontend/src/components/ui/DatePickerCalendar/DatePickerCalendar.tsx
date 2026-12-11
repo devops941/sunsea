@@ -144,43 +144,54 @@ export function parseLocalDate(dateStr: string | null | undefined): Date | null 
 export function smartParseDate(input: string, fallback: Date): Date | null {
   const clean = (input || "").trim();
   if (!clean) return null;
-  // Strip any non-digit character (/, -, ., space) so operators can type
-  // "8-9-26" or "08/09/26" or "08092026" interchangeably.
-  const digits = clean.replace(/[^\d]/g, "");
-  if (!digits) return null;
-
   let day: number, month: number, year: number;
 
-  if (digits.length <= 2) {
-    day = parseInt(digits, 10);
-    month = fallback.getMonth() + 1;
-    year = fallback.getFullYear();
-  } else if (digits.length === 3) {
-    // "812" → 8th of Dec (D-MM) OR 81st? No — 3 digits parse as D-MM.
-    day = parseInt(digits.slice(0, 1), 10);
-    month = parseInt(digits.slice(1, 3), 10);
-    year = fallback.getFullYear();
-  } else if (digits.length === 4) {
-    day = parseInt(digits.slice(0, 2), 10);
-    month = parseInt(digits.slice(2, 4), 10);
-    year = fallback.getFullYear();
-  } else if (digits.length === 5) {
-    // e.g. "80926" — treat as DDMMYY with a leading digit? Ambiguous.
-    // Best guess: DDMMY → not standard, fall back to DDMM + 1-digit year
-    // interpreted as "202Y" (unlikely input, low priority).
-    day = parseInt(digits.slice(0, 2), 10);
-    month = parseInt(digits.slice(2, 4), 10);
-    year = 2020 + parseInt(digits.slice(4, 5), 10);
-  } else if (digits.length === 6) {
-    day = parseInt(digits.slice(0, 2), 10);
-    month = parseInt(digits.slice(2, 4), 10);
-    year = 2000 + parseInt(digits.slice(4, 6), 10);
+  if (/[^\d]/.test(clean)) {
+    // Separator-aware entry (. / - space): treat each piece as its own
+    // segment, so "1.4" = 1st of April (NOT the 14th) and "1/4/26" =
+    // 01-04-2026. A missing month/year falls back to the current selection
+    // (today / current value) → the current year auto-fills.
+    const parts = clean.split(/[^\d]+/).filter((p) => p.length > 0);
+    if (parts.length === 0) return null;
+    day = parseInt(parts[0], 10);
+    month = parts.length >= 2 ? parseInt(parts[1], 10) : fallback.getMonth() + 1;
+    if (parts.length >= 3) {
+      const yRaw = parts[2];
+      year = yRaw.length <= 2 ? 2000 + parseInt(yRaw, 10) : parseInt(yRaw, 10);
+    } else {
+      year = fallback.getFullYear();
+    }
   } else {
-    // 7 or 8 digits → DDMMYYYY (7-digit assumed missing leading zero on day)
-    const pad = digits.padStart(8, "0");
-    day = parseInt(pad.slice(0, 2), 10);
-    month = parseInt(pad.slice(2, 4), 10);
-    year = parseInt(pad.slice(4, 8), 10);
+    // No separators — split the raw digit string by length.
+    const digits = clean;
+    if (digits.length <= 2) {
+      day = parseInt(digits, 10);
+      month = fallback.getMonth() + 1;
+      year = fallback.getFullYear();
+    } else if (digits.length === 3) {
+      // "812" → 8th of Dec (D-MM).
+      day = parseInt(digits.slice(0, 1), 10);
+      month = parseInt(digits.slice(1, 3), 10);
+      year = fallback.getFullYear();
+    } else if (digits.length === 4) {
+      day = parseInt(digits.slice(0, 2), 10);
+      month = parseInt(digits.slice(2, 4), 10);
+      year = fallback.getFullYear();
+    } else if (digits.length === 5) {
+      day = parseInt(digits.slice(0, 2), 10);
+      month = parseInt(digits.slice(2, 4), 10);
+      year = 2020 + parseInt(digits.slice(4, 5), 10);
+    } else if (digits.length === 6) {
+      day = parseInt(digits.slice(0, 2), 10);
+      month = parseInt(digits.slice(2, 4), 10);
+      year = 2000 + parseInt(digits.slice(4, 6), 10);
+    } else {
+      // 7 or 8 digits → DDMMYYYY (7-digit assumed missing leading zero on day)
+      const pad = digits.padStart(8, "0");
+      day = parseInt(pad.slice(0, 2), 10);
+      month = parseInt(pad.slice(2, 4), 10);
+      year = parseInt(pad.slice(4, 8), 10);
+    }
   }
 
   if (month < 1 || month > 12) return null;
@@ -211,18 +222,25 @@ export function smartParseDate(input: string, fallback: Date): Date | null {
 function formatDateInput(input: string): string {
   const raw = (input || "");
   const hasSeparator = /[^\d]/.test(raw);
-  let dd: string, mm: string, yyyy: string;
   if (hasSeparator) {
     const parts = raw.split(/[^\d]+/);
-    dd = (parts[0] || "").slice(0, 2);
-    mm = (parts[1] || "").slice(0, 2);
-    yyyy = (parts[2] || "").slice(0, 4);
-  } else {
-    const all = raw.slice(0, 8);
-    dd = all.slice(0, 2);
-    mm = all.slice(2, 4);
-    yyyy = all.slice(4, 8);
+    const dd = (parts[0] || "").slice(0, 2);
+    const mm = (parts[1] || "").slice(0, 2);
+    const yyyy = (parts[2] || "").slice(0, 4);
+    // A typed separator means the prior segment is complete — keep the
+    // boundary even for a single-digit day/month, so "1." → "1-" and
+    // "1.4" → "1-4" (1st of April), instead of merging into "14".
+    const ddCommitted = parts.length > 1;
+    const mmCommitted = parts.length > 2;
+    let out = dd;
+    if (ddCommitted || mm.length > 0 || yyyy.length > 0) out += "-" + mm;
+    if (mmCommitted || yyyy.length > 0) out += "-" + yyyy;
+    return out;
   }
+  const all = raw.slice(0, 8);
+  const dd = all.slice(0, 2);
+  const mm = all.slice(2, 4);
+  const yyyy = all.slice(4, 8);
   let out = dd;
   if (dd.length === 2 || mm.length > 0 || yyyy.length > 0) out += "-" + mm;
   if (mm.length === 2 || yyyy.length > 0) out += "-" + yyyy;
@@ -657,14 +675,14 @@ export default function DatePickerCalendar({
             setIsEditing(true);
             const initial = selected ? formatDisplayDate(selected) : "";
             setEditingText(initial);
-            // Highlight the DD segment (positions 0-2) so the operator
-            // instantly sees which piece their next keystroke will change.
-            // If the field is empty, just place the cursor at the start.
+            // Select the WHOLE date (DD-MM-YYYY) so the operator can overtype
+            // the entire value in one go — e.g. type "1.4" to replace
+            // "31-03-2026" with 01-04-2026. Clicking into a specific segment
+            // still selects just that segment (see onClick below).
             requestAnimationFrame(() => {
               const el = inputRef.current;
               if (!el) return;
-              if (initial.length >= 2) el.setSelectionRange(0, 2);
-              else el.setSelectionRange(0, initial.length);
+              el.setSelectionRange(0, el.value.length);
             });
           }}
           onChange={(e) => {
@@ -673,7 +691,13 @@ export default function DatePickerCalendar({
             // as-is, instead of shifting digits left and corrupting them.
             const prev = parseSegments(editingText);
             const now = parseSegments(e.target.value);
-            const formatted = formatDateInput(e.target.value);
+            // Detect deletion (Backspace/Delete) so we can strip a trailing
+            // separator that the auto-formatter would otherwise re-add — without
+            // this, Backspace on "14-" just regenerates the "-" and nothing
+            // appears to change.
+            const isDeleting = e.target.value.length < editingText.length;
+            let formatted = formatDateInput(e.target.value);
+            if (isDeleting) formatted = formatted.replace(/-+$/, "");
             setEditingText(formatted);
             if (formatted.length === 10) {
               const parsed = smartParseDate(formatted, selected || today);
@@ -713,15 +737,12 @@ export default function DatePickerCalendar({
             });
           }}
           onClick={(e) => {
-            // Click into a specific segment → select just that segment so
-            // the next keystroke edits it. Uses the cursor position (which
-            // the browser has already placed at the click point).
+            // Click anywhere → select the WHOLE date (DD-MM-YYYY) so the
+            // operator can overtype the entire value in one go (e.g. "1.6" →
+            // 01-06-2026), instead of selecting just the clicked segment.
             const el = e.currentTarget;
-            const pos = el.selectionStart ?? 0;
             requestAnimationFrame(() => {
-              if (pos <= 2) el.setSelectionRange(0, Math.min(2, el.value.length));
-              else if (pos <= 5) el.setSelectionRange(3, Math.min(5, el.value.length));
-              else el.setSelectionRange(6, Math.min(10, el.value.length));
+              el.setSelectionRange(0, el.value.length);
             });
           }}
           onKeyDown={(e) => {

@@ -427,12 +427,58 @@ const ProfitLossPage: React.FC = () => {
     const lines: string[][] = [];
     lines.push([csvCell("Profit & Loss A/c")]);
     lines.push([csvCell("For the period ending"), csvCell(displayDate(endDate))]);
+    lines.push([csvCell("From:"), csvCell(displayDate(startDate))]);
     lines.push([]);
     lines.push(["DEBIT (Rs.)", "Amount", "CREDIT (Rs.)", "Amount"].map(csvCell));
-    const maxLen = Math.max(leftRows.length, rightRows.length);
+
+    // Bug A fix: build export rows with ALL items always included, independent of
+    // expandedGroups UI state. Mirrors the emitBucket logic in leftRows/rightRows
+    // useMemo but always emits item rows regardless of expand state.
+    const buildExportRows = (groups: Bucket[]): FlatRow[] => {
+      const rows: FlatRow[] = [];
+      for (const g of groups) {
+        rows.push({ kind: "section", name: g.section, balance: g.total });
+        if (options.showSecondLevelGroups) {
+          for (const it of g.items) {
+            rows.push({ kind: "item", name: `  ${it.name}`, balance: it.netAmount, code: it.code });
+          }
+        }
+      }
+      return rows;
+    };
+
+    const expL: FlatRow[] = [];
+    const expR: FlatRow[] = [];
+
+    const padExp = () => {
+      while (expL.length < expR.length) expL.push({ kind: "blank", name: "", balance: 0 });
+      while (expR.length < expL.length) expR.push({ kind: "blank", name: "", balance: 0 });
+    };
+
+    // Trading tier
+    for (const r of buildExportRows(view.tradingDrGroups)) expL.push(r);
+    if (view.grossProfit > 0) expL.push({ kind: "sub", name: "Gross Profit", balance: view.grossProfit });
+    for (const r of buildExportRows(view.tradingCrGroups)) expR.push(r);
+    if (view.grossProfit < 0) expR.push({ kind: "sub", name: "Gross Loss", balance: -view.grossProfit });
+    padExp();
+    expL.push({ kind: "total", name: "Total", balance: view.tradingDrClosingTotal });
+    expR.push({ kind: "total", name: "Total", balance: view.tradingCrClosingTotal });
+
+    // P&L tier
+    if (view.grossProfitBd > 0) expR.push({ kind: "sub", name: "Gross Profit b/d", balance: view.grossProfitBd });
+    if (view.grossLossBd > 0) expL.push({ kind: "sub", name: "Gross Loss b/d", balance: view.grossLossBd });
+    for (const r of buildExportRows(view.indirectExpGroups)) expL.push(r);
+    for (const r of buildExportRows(view.indirectIncGroups)) expR.push(r);
+    if (view.netProfit > 0) expL.push({ kind: "sub", name: "Nett Profit", balance: view.netProfit });
+    if (view.netProfit < 0) expR.push({ kind: "sub", name: "Nett Loss", balance: -view.netProfit });
+    padExp();
+    expL.push({ kind: "total", name: "Total", balance: view.pnlDrClosingTotal });
+    expR.push({ kind: "total", name: "Total", balance: view.pnlCrClosingTotal });
+
+    const maxLen = Math.max(expL.length, expR.length);
     for (let i = 0; i < maxLen; i++) {
-      const L = leftRows[i];
-      const R = rightRows[i];
+      const L = expL[i];
+      const R = expR[i];
       lines.push([
         csvCell(L && L.kind !== "blank" ? L.name : ""),
         L && L.kind !== "blank" ? (L.balance / options.scaleFactor).toFixed(2) : "",

@@ -196,27 +196,60 @@ const BankStatementPage: React.FC = () => {
   // as text (dd-mm-yyyy) instead of auto-formatting to `########` in a
   // narrow numeric-date column.
   const { csvData, csvColumns, csvFilename } = useMemo(() => {
+    // Bug A fix: mirror on-screen column visibility via applied flags
     const columns = [
       { header: "Date", accessor: (e: any) => `="${formatDateDMY(e.date)}"` },
       { header: "Voucher No", accessor: (e: any) => displayVoucherNo(e.voucherNo) },
-      { header: "Type", accessor: (e: any) => e.voucherType || "" },
+      ...(applied.showType ? [{ header: "Type", accessor: (e: any) => e.voucherType || "" }] : []),
       { header: "Particulars", accessor: (e: any) => e.particulars || "" },
-      { header: "Narration", accessor: (e: any) => e.narration || "" },
+      ...(applied.showNarration ? [{ header: "Narration", accessor: (e: any) => e.narration || "" }] : []),
       // Standard accounting: Debit = money in, Credit = money out. Matches
       // Customer/Supplier ledgers so the same voucher appears on OPPOSITE
       // sides in the two ledgers involved (proper double-entry visibility).
       { header: "Debit (₹)", accessor: (e: any) => e.debit || 0 },
       { header: "Credit (₹)", accessor: (e: any) => e.credit || 0 },
-      { header: "Balance (₹)", accessor: (e: any) => e.runningBalance || 0 },
+      ...(applied.showBalance ? [{ header: "Balance (₹)", accessor: (e: any) => e.runningBalance || 0 }] : []),
     ];
     const ledgerCode = data?.ledger?.code || "ledger";
     const range = `${applied.startDate || "all"}_to_${applied.endDate || "date"}`;
+
+    // Bug B fix: prepend Opening Balance row and append Closing Balance row
+    const openingRow = data
+      ? { _metaLabel: "Opening Balance", _metaValue: data.openingBalance }
+      : null;
+    const closingRow = data
+      ? { _metaLabel: "Closing Balance", _metaValue: data.closingBalance }
+      : null;
+
+    const metaColumns = [
+      { header: "Date", accessor: (e: any) => (e as any)._metaLabel ? (e as any)._metaLabel : `="${formatDateDMY(e.date)}"` },
+      { header: "Voucher No", accessor: (e: any) => (e as any)._metaLabel ? "" : displayVoucherNo(e.voucherNo) },
+      ...(applied.showType ? [{ header: "Type", accessor: (e: any) => (e as any)._metaLabel ? "" : (e.voucherType || "") }] : []),
+      // When the Balance column is hidden, carry the Opening/Closing value in
+      // Particulars so it isn't lost (and no phantom Balance column appears).
+      { header: "Particulars", accessor: (e: any) => (e as any)._metaLabel ? (applied.showBalance ? "" : String((e as any)._metaValue ?? "")) : (e.particulars || "") },
+      ...(applied.showNarration ? [{ header: "Narration", accessor: (e: any) => (e as any)._metaLabel ? "" : (e.narration || "") }] : []),
+      { header: "Debit (₹)", accessor: (e: any) => (e as any)._metaLabel ? "" : (e.debit || 0) },
+      { header: "Credit (₹)", accessor: (e: any) => (e as any)._metaLabel ? "" : (e.credit || 0) },
+      ...(applied.showBalance
+        ? [{ header: "Balance (₹)", accessor: (e: any) => (e as any)._metaLabel ? ((e as any)._metaValue ?? "") : (e.runningBalance || 0) }]
+        : []
+      ),
+    ];
+
+    const entries = data?.entries || [];
+    const exportData = [
+      ...(openingRow ? [openingRow] : []),
+      ...entries,
+      ...(closingRow ? [closingRow] : []),
+    ];
+
     return {
-      csvData: data?.entries || [],
-      csvColumns: columns,
+      csvData: exportData,
+      csvColumns: metaColumns,
       csvFilename: `Bank_Statement_${ledgerCode}_${range}.csv`,
     };
-  }, [data, applied.startDate, applied.endDate]);
+  }, [data, applied.startDate, applied.endDate, applied.showType, applied.showNarration, applied.showBalance]);
 
   // Print by opening a NEW WINDOW with clean HTML built from the current
   // filtered data. Reliable across browsers — bypasses the dark theme's CSS

@@ -46,7 +46,7 @@ export interface LedgerStatementItemDetail {
 export interface LedgerStatementEntryMeta {
   transport?: string | null;
   numberOfBundle?: number | null;
-  billSundry?: Array<{ label: string; amount: number }>;
+  billSundry?: Array<{ label: string; amount: number; rate?: number | null }>;
 }
 
 export interface LedgerStatementEntry {

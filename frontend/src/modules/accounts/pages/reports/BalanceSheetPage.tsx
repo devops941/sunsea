@@ -41,7 +41,7 @@ type Options = {
   groupsAndAmountsInColumns: boolean;// Show Groups and Amounts in separate columns
   showZeroBalance: boolean;          // Show Zero Balance Masters During Drill Down
   skipPnlForPeriod: boolean;         // Skip 'P/L for the period' ?
-  scaleFactor: 1 | 10 | 100 | 1000 | 10000 | 100000 | 10000000; // Specify Scale Factor
+  showLossUnderLiabilities: boolean; // Tally F12: show net loss under Liabilities (deduct from Capital)
 };
 
 const OPTIONS_KEY = "sunsea:balance-sheet:options:v1";
@@ -57,7 +57,7 @@ const DEFAULT_OPTIONS: Options = {
   groupsAndAmountsInColumns: true,
   showZeroBalance: false,
   skipPnlForPeriod: false,
-  scaleFactor: 1,
+  showLossUnderLiabilities: false,
 };
 
 const loadSavedOptions = (): Partial<Options> | null => {
@@ -70,22 +70,33 @@ const saveOptions = (opts: Options) => {
   try { localStorage.setItem(OPTIONS_KEY, JSON.stringify(opts)); } catch { /* ignore */ }
 };
 
-// Divide amount by scale factor for display; use formatAmount when scale=1,
-// else round to whole units (Busy convention for scaled reports).
-const fmt = (n: number, scale: number = 1) => {
-  const v = n / scale;
-  if (scale === 1) return formatAmount(Math.abs(v));
-  return Math.abs(v).toLocaleString("en-IN", {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 0,
-  });
-};
+const fmt = (n: number) => formatAmount(Math.abs(n));
 
 const displayDate = (iso: string) => {
   if (!iso) return "";
   const [y, m, d] = iso.split("-");
   return `${d}-${m}-${y}`;
 };
+
+// Keyboard field navigation for the Busy-style dialogs. On a focused <select>
+// the ↑/↓ arrows change the value, so field-to-field movement uses Enter (next)
+// and Backspace (previous) — Backspace has no default action on a <select>, so
+// it's free to repurpose for reverse navigation. Mirrors the ↑/↓ reverse/forward
+// nav the date inputs already have.
+function focusDialogSibling(el: HTMLElement, dir: 1 | -1) {
+  const tabbables = Array.from(
+    document.querySelectorAll<HTMLElement>(
+      'input:not([disabled]), select:not([disabled]), button:not([disabled]), [tabindex]'
+    )
+  ).filter((t) => t.getAttribute("tabindex") !== "-1");
+  const idx = tabbables.indexOf(el);
+  if (idx < 0) return;
+  const target = tabbables[idx + dir];
+  if (target) {
+    target.focus();
+    if (target instanceof HTMLInputElement) target.select?.();
+  }
+}
 
 interface SubGroupSection {
   group: string;
@@ -99,8 +110,8 @@ interface PrimaryGroupSection {
 
 const PRIMARY_ORDER_LEFT = ["Capital Account", "Loans (Liability)", "Current Liabilities"];
 const PRIMARY_ORDER_RIGHT = ["Fixed Assets", "Investments", "Current Assets"];
-const SUB_ORDER_LEFT = ["Capital A/c", "Duties & Taxes", "Sundry Creditors"];
-const SUB_ORDER_RIGHT = ["Bank Accounts", "Cash-in-hand", "Stock-in-hand", "Sundry Debtors", "Duties & Taxes (Input)"];
+const SUB_ORDER_LEFT = ["Capital A/c", "Reserves & Surplus", "Duties & Taxes", "Provisions", "Sundry Creditors"];
+const SUB_ORDER_RIGHT = ["Bank Accounts", "Cash-in-hand", "Stock-in-hand", "Sundry Debtors", "Loans & Advances", "Duties & Taxes (Input)"];
 
 const classifyClientSide = (
   it: BSItem,
@@ -115,6 +126,9 @@ const classifyClientSide = (
     return { primaryGroup: it.primaryGroup, group: g };
   }
   if (side === "EQUITY") {
+    if (lower.includes("reserve") || lower.includes("surplus") || lower.includes("retained")) {
+      return { primaryGroup: "Capital Account", group: "Reserves & Surplus" };
+    }
     return {
       primaryGroup: "Capital Account",
       group: lower === "equity" || lower === "opening balance equity" ? "Capital A/c" : g,
@@ -123,6 +137,9 @@ const classifyClientSide = (
   if (side === "LIABILITY") {
     if (it.code === "CRED-001" || lower.includes("creditor")) {
       return { primaryGroup: "Current Liabilities", group: "Sundry Creditors" };
+    }
+    if (lower.includes("provision")) {
+      return { primaryGroup: "Current Liabilities", group: "Provisions" };
     }
     if (lower.includes("tax") || lower.includes("duties") || lower.includes("gst")) {
       return { primaryGroup: "Current Liabilities", group: "Duties & Taxes" };
@@ -157,6 +174,10 @@ const classifyClientSide = (
   }
   if (lower.includes("invest")) {
     return { primaryGroup: "Investments", group: g };
+  }
+  // Loans & Advances AFTER fixed/investments (stronger keywords win).
+  if (lower.includes("advance") || lower.includes("loans & advances") || lower.includes("loan")) {
+    return { primaryGroup: "Current Assets", group: "Loans & Advances" };
   }
   return { primaryGroup: "Current Assets", group: g };
 };
@@ -278,11 +299,10 @@ const BalanceSheetPage: React.FC = () => {
         from: startDate,
         to: endDate,
         showZero: options.showZeroBalance ? "Y" : "N",
-        scale: String(options.scaleFactor),
       });
       navigate(`/accounts/balance-sheet/group?${params.toString()}`);
     },
-    [navigate, startDate, endDate, options.showZeroBalance, options.scaleFactor]
+    [navigate, startDate, endDate, options.showZeroBalance]
   );
 
   // ─── Commit / Apply (F2) ────────────────────────────────────────────
@@ -359,8 +379,17 @@ const BalanceSheetPage: React.FC = () => {
       SUB_ORDER_RIGHT
     );
 
-    const profitForPeriod = netPnlBalance > 0.005 ? netPnlBalance : 0;
-    const lossAdjusted = netPnlBalance < -0.005 ? Math.abs(netPnlBalance) : 0;
+    // Tally "Show loss also under Liabilities" (F12): when ON, the net P&L
+    // (profit OR loss) sits on the Liabilities side — profit adds to, loss
+    // deducts from Capital — and nothing is placed on the Assets side. When OFF
+    // (default), it follows Tally's default: profit on Liabilities, loss on Assets.
+    const showLossLeft = options.showLossUnderLiabilities;
+    const profitForPeriod = showLossLeft
+      ? netPnlBalance
+      : (netPnlBalance > 0.005 ? netPnlBalance : 0);
+    const lossAdjusted = showLossLeft
+      ? 0
+      : (netPnlBalance < -0.005 ? Math.abs(netPnlBalance) : 0);
 
     const leftTotal = leftSections.reduce((s, g) => s + g.total, 0) + profitForPeriod;
     const rightTotal = rightSections.reduce((s, g) => s + g.total, 0) + lossAdjusted;
@@ -374,7 +403,7 @@ const BalanceSheetPage: React.FC = () => {
       rightTotal,
       isBalanced: Math.abs(leftTotal - rightTotal) < 0.01,
     };
-  }, [data, options.skipPnlForPeriod]);
+  }, [data, options.skipPnlForPeriod, options.showLossUnderLiabilities]);
 
   // ─── Row navigation — column-aware ─────────────────────────────────
   // Down/Up walks WITHIN the current side; Left/Right jumps between the
@@ -438,31 +467,34 @@ const BalanceSheetPage: React.FC = () => {
       return out;
     };
 
-    const leftPnl: FlatRow | null = options.skipPnlForPeriod
-      ? null
-      : {
-          kind: "pnl",
-          name: "Profit for the period",
-          balance: view.profitForPeriod,
-          pct: null,
-          isPnl: true,
-        };
-    const rightPnl: FlatRow | null = options.skipPnlForPeriod
-      ? null
-      : {
-          kind: "pnl",
-          name: "Profit/Loss Adjusted",
-          balance: view.lossAdjusted,
-          pct: null,
-          isPnl: true,
-          isLoss: view.lossAdjusted > 0,
-        };
+    const leftPnl: FlatRow | null =
+      options.skipPnlForPeriod || Math.abs(view.profitForPeriod) < 0.005
+        ? null
+        : {
+            kind: "pnl",
+            name: "Profit & Loss A/c",
+            balance: view.profitForPeriod,
+            pct: null,
+            isPnl: true,
+            isLoss: view.profitForPeriod < -0.005,
+          };
+    const rightPnl: FlatRow | null =
+      options.skipPnlForPeriod || Math.abs(view.lossAdjusted) < 0.005
+        ? null
+        : {
+            kind: "pnl",
+            name: "Profit & Loss A/c",
+            balance: view.lossAdjusted,
+            pct: null,
+            isPnl: true,
+            isLoss: view.lossAdjusted > 0,
+          };
 
     return {
       leftRows: buildRows(view.leftSections, view.leftTotal, leftPnl),
       rightRows: buildRows(view.rightSections, view.rightTotal, rightPnl),
     };
-  }, [view, options.showSecondLevelGroups, options.skipPnlForPeriod]);
+  }, [view, options.showSecondLevelGroups, options.skipPnlForPeriod, options.showLossUnderLiabilities]);
 
   // Auto-select first row when table becomes visible.
   useEffect(() => {
@@ -548,20 +580,20 @@ const BalanceSheetPage: React.FC = () => {
       const rLabel = r && r.kind !== "spacer" ? (r.kind === "sub" ? `  ${r.name}` : r.name) : "";
       lines.push([
         csvCell(lLabel),
-        l && l.kind !== "spacer" ? (l.balance / options.scaleFactor).toFixed(2) : "",
+        l && l.kind !== "spacer" ? l.balance.toFixed(2) : "",
         l?.pct != null ? `${l.pct.toFixed(2)}%` : "",
         csvCell(rLabel),
-        r && r.kind !== "spacer" ? (r.balance / options.scaleFactor).toFixed(2) : "",
+        r && r.kind !== "spacer" ? r.balance.toFixed(2) : "",
         r?.pct != null ? `${r.pct.toFixed(2)}%` : "",
       ]);
     }
     lines.push([]);
     lines.push([
       csvCell("Total"),
-      (view.leftTotal / options.scaleFactor).toFixed(2),
+      view.leftTotal.toFixed(2),
       "100.00%",
       csvCell("Total"),
-      (view.rightTotal / options.scaleFactor).toFixed(2),
+      view.rightTotal.toFixed(2),
       "100.00%",
     ]);
     const csv = lines.map((r) => r.join(",")).join("\n");
@@ -592,9 +624,6 @@ const BalanceSheetPage: React.FC = () => {
         {view && (
           <span className="text-[13px] text-ink-muted">
             At the end of <b className="text-ink">{displayDate(endDate)}</b>
-            {options.scaleFactor > 1 && (
-              <span className="ml-2 text-ink-subtle">· Scale × {options.scaleFactor.toLocaleString("en-IN")}</span>
-            )}
           </span>
         )}
         {refreshing && (
@@ -656,9 +685,9 @@ const BalanceSheetPage: React.FC = () => {
                 <thead className="sticky top-0 z-10">
                   <tr className="bg-head border-b-2 border-line">
                     <th className="px-3 py-1 text-[13px] font-bold uppercase text-blue-600 border-r border-line w-[33%] bg-head" style={{ letterSpacing: "0.15em" }}>L I A B I L I T I E S</th>
-                    <th className="px-3 py-1 text-[13px] font-bold text-right text-ink border-r border-line w-[17%] bg-head">Amount ({options.scaleFactor === 1 ? "₹" : `₹ × ${options.scaleFactor}`})</th>
+                    <th className="px-3 py-1 text-[13px] font-bold text-right text-ink border-r border-line w-[17%] bg-head">Amount (₹)</th>
                     <th className="px-3 py-1 text-[13px] font-bold uppercase text-blue-600 border-r border-line w-[33%] bg-head" style={{ letterSpacing: "0.15em" }}>A S S E T S</th>
-                    <th className="px-3 py-1 text-[13px] font-bold text-right text-ink w-[17%] bg-head">Amount ({options.scaleFactor === 1 ? "₹" : `₹ × ${options.scaleFactor}`})</th>
+                    <th className="px-3 py-1 text-[13px] font-bold text-right text-ink w-[17%] bg-head">Amount (₹)</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -666,18 +695,12 @@ const BalanceSheetPage: React.FC = () => {
                     const maxLen = Math.max(leftRows.length, rightRows.length);
                     const rows: React.ReactElement[] = [];
 
-                    const renderAmountCell = (row: FlatRow, hl: boolean) => {
+                    const renderAmountCell = (row: FlatRow, _hl: boolean) => {
                       const neg = row.balance < 0;
-                      const amtText = `${neg ? "-" : ""}${fmt(Math.abs(row.balance), options.scaleFactor)}`;
-                      const pctText = row.pct !== null ? ` (${row.pct.toFixed(2)}%)` : "";
+                      const amtText = `${neg ? "-" : ""}${fmt(Math.abs(row.balance))}`;
                       return (
                         <span className="inline-flex items-baseline justify-end gap-1.5">
                           <span>{amtText}</span>
-                          {pctText && (
-                            <span className={`text-[11px] font-normal ${hl ? "text-white/75" : "text-ink-subtle"}`}>
-                              {pctText}
-                            </span>
-                          )}
                         </span>
                       );
                     };
@@ -795,17 +818,17 @@ const BalanceSheetPage: React.FC = () => {
                   <tr className="bg-card-2 border-t-2 border-line">
                     <td className="px-3 py-1 text-[13px] font-bold uppercase text-ink border-r border-line bg-card-2">Total</td>
                     <td className={`px-3 py-1 text-[13px] text-right font-mono font-bold border-r border-line bg-card-2 ${view.isBalanced ? "text-ink" : "text-red-600"}`}>
-                      {fmt(view.leftTotal, options.scaleFactor)}
+                      {fmt(view.leftTotal)}
                     </td>
                     <td className="px-3 py-1 text-[13px] font-bold uppercase text-ink border-r border-line bg-card-2">Total</td>
                     <td className={`px-3 py-1 text-[13px] text-right font-mono font-bold bg-card-2 ${view.isBalanced ? "text-ink" : "text-red-600"}`}>
-                      {fmt(view.rightTotal, options.scaleFactor)}
+                      {fmt(view.rightTotal)}
                     </td>
                   </tr>
                   {!view.isBalanced && (
                     <tr className="bg-red-500/5">
                       <td colSpan={4} className="px-3 py-1 text-[13px] text-center text-red-600 font-semibold bg-red-500/5">
-                        Not balanced · Difference: ₹{fmt(Math.abs(view.leftTotal - view.rightTotal), options.scaleFactor)}
+                        Not balanced · Difference: ₹{fmt(Math.abs(view.leftTotal - view.rightTotal))}
                       </td>
                     </tr>
                   )}
@@ -863,6 +886,7 @@ const BalanceSheetPage: React.FC = () => {
                   { key: "groupsAndAmountsInColumns", label: "Show Groups and Amounts in separate columns" },
                   { key: "showZeroBalance", label: "Show Zero Balance Masters During Drill Down" },
                   { key: "skipPnlForPeriod", label: "Skip 'P/L for the period' ?" },
+                  { key: "showLossUnderLiabilities", label: "Show Loss under Liabilities ?" },
                 ];
                 return rows.map((r) => (
                   <React.Fragment key={r.key}>
@@ -874,15 +898,14 @@ const BalanceSheetPage: React.FC = () => {
                         value={(draftOptions[r.key] as boolean) ? "Y" : "N"}
                         onChange={(e) => setOpt(r.key, (e.target.value === "Y") as any)}
                         onKeyDown={(e) => {
+                          // Enter → next field, Backspace → previous field.
+                          // (↑/↓ still toggle the Y/N value.)
                           if (e.key === "Enter") {
                             e.preventDefault();
-                            const tabbables = Array.from(
-                              document.querySelectorAll<HTMLElement>(
-                                'input:not([disabled]), select:not([disabled]), button:not([disabled]), [tabindex]'
-                              )
-                            ).filter((el) => el.getAttribute("tabindex") !== "-1");
-                            const idx = tabbables.indexOf(e.currentTarget);
-                            if (idx >= 0 && tabbables[idx + 1]) tabbables[idx + 1].focus();
+                            focusDialogSibling(e.currentTarget, 1);
+                          } else if (e.key === "Backspace") {
+                            e.preventDefault();
+                            focusDialogSibling(e.currentTarget, -1);
                           }
                         }}
                         className="w-[50px] px-1 py-0.5 border border-line bg-card rounded text-[13px] text-ink focus:ring-1 focus:ring-red-500/40 focus:border-red-500 focus:outline-none"
@@ -894,30 +917,6 @@ const BalanceSheetPage: React.FC = () => {
                   </React.Fragment>
                 ));
               })()}
-
-              {/* Specify Scale Factor */}
-              <label className="col-span-6 text-ink-subtle font-semibold">Specify Scale Factor</label>
-              <div className="col-span-6">
-                <select
-                  value={String(draftOptions.scaleFactor)}
-                  onChange={(e) => setOpt("scaleFactor", Number(e.target.value) as Options["scaleFactor"])}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      commitOptions();
-                    }
-                  }}
-                  className="w-[110px] px-1 py-0.5 border border-line bg-card rounded text-[13px] text-ink focus:ring-1 focus:ring-red-500/40 focus:border-red-500 focus:outline-none"
-                >
-                  <option value="1">1</option>
-                  <option value="10">10</option>
-                  <option value="100">100</option>
-                  <option value="1000">1,000</option>
-                  <option value="10000">10,000</option>
-                  <option value="100000">1 Lakh</option>
-                  <option value="10000000">1 Crore</option>
-                </select>
-              </div>
 
               {/* Cur. String (Busy placeholder — grayed) */}
               <label className="col-span-6 text-ink-subtle/50 font-semibold italic">Cur. String</label>

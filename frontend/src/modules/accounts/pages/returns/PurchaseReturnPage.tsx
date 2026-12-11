@@ -421,19 +421,6 @@ export const PurchaseReturnPage: React.FC = () => {
     });
   }, [returns, searchTerm, appliedFilters]);
 
-  const fetchPurchaseReturnsForExport = useCallback(async () => {
-    try {
-      const list = await returnService.fetchPurchaseReturns({
-        sortBy: (sortOrder === "asc" || sortOrder === "desc") ? "supplier" : undefined,
-        sortOrder: (sortOrder === "asc" || sortOrder === "desc") ? sortOrder : undefined,
-      });
-      if (Array.isArray(list) && list.length > 0) return list;
-    } catch (e) {
-      console.warn("fetchPurchaseReturns failed, using current returns:", e);
-    }
-    return Array.isArray(returns) ? returns : [];
-  }, [returns, sortOrder]);
-
   const { csvColumns, csvFilename } = useMemo(() => {
     const columns = [
       { header: "Return No", accessor: (item: any) => item.returnNo || "" },
@@ -633,7 +620,7 @@ export const PurchaseReturnPage: React.FC = () => {
 
             {can("purchase-returns.export") && (
               <ExportCSVButton
-                fetchData={fetchPurchaseReturnsForExport}
+                data={filteredReturns}
                 columns={csvColumns}
                 filename={csvFilename}
                 text="Export"

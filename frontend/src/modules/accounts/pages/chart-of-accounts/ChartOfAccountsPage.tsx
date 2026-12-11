@@ -12,11 +12,14 @@ import {
 } from "react-icons/fa";
 import { toast } from "react-toastify";
 import SelectInput from "../../../../components/form/SelectInput/SelectInput";
+import CreatableSelectInput from "../../../../components/form/CreatableSelectInput/CreatableSelectInput";
 import ExportCSVButton from "../../../../components/ui/ExportCSVButton/ExportCSVButton";
 import { accountService, type AccountLedger } from "../../../../services/accountService";
 import { useListCache, prependToListCacheByPrefix } from "../../../../hooks/useListCache";
 import { usePageShortcuts } from "../../../../hooks/usePageShortcuts";
 import { useTableCellNav } from "../../../../hooks/useTableCellNav";
+import { useFormKeyboardNav } from "../../../../hooks/useFormKeyboardNav";
+import { FKEY_EVENTS } from "../../../../hooks/useGlobalShortcuts";
 import { usePermission } from "../../../../hooks/usePermission";
 
 export const ChartOfAccountsPage: React.FC = () => {
@@ -59,14 +62,38 @@ export const ChartOfAccountsPage: React.FC = () => {
     socketModule: "accountLedger",
     fetcher,
   });
-  // F5 = refresh (centralised via usePageShortcuts).
-  usePageShortcuts({ onRefresh: refresh });
+  // F5 = refresh, Insert = open New Ledger modal (centralised via usePageShortcuts).
+  usePageShortcuts({ onRefresh: refresh, onNew: () => setShowModal(true) });
+
+  // Ref for the modal Code input — used for autofocus on open.
+  const codeInputRef = useRef<HTMLInputElement>(null);
+  // Ref for the modal <form> — used by useFormKeyboardNav for Enter→next-field.
+  const modalFormRef = useRef<HTMLFormElement>(null);
 
   // Esc handler — page is data-escape-guarded so the global Esc→back is
   // suppressed here. Install our own so Esc still leaves the page (and closes
   // the New Ledger modal first when it's open).
   const showModalRef = useRef(showModal);
   useEffect(() => { showModalRef.current = showModal; }, [showModal]);
+
+  // Autofocus the Code field whenever the modal opens.
+  useEffect(() => {
+    if (!showModal) return;
+    const timer = setTimeout(() => codeInputRef.current?.focus(), 80);
+    return () => clearTimeout(timer);
+  }, [showModal]);
+
+  // F2 → Save Ledger (only while the modal is open).
+  // Clicks the submit button so native form validation also runs.
+  useEffect(() => {
+    const handleSave = () => {
+      if (!showModalRef.current) return;
+      const submitBtn = modalFormRef.current?.querySelector<HTMLButtonElement>('button[type="submit"]');
+      submitBtn?.click();
+    };
+    window.addEventListener(FKEY_EVENTS.SAVE, handleSave);
+    return () => window.removeEventListener(FKEY_EVENTS.SAVE, handleSave);
+  }, []);
   useEffect(() => {
     const handleEsc = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
@@ -115,7 +142,17 @@ export const ChartOfAccountsPage: React.FC = () => {
     rowCount: filteredLedgers.length,
     colCount: CHART_COL_COUNT,
     disabled: showModal,
+    // Enter on a focused row → open that ledger's statement.
+    onEnter: (r) => {
+      const ledger = filteredLedgers[r];
+      if (ledger) {
+        navigate(`/accounts/ledger-statement?fmt=std&mode=one&acc=${ledger.id}&step=options`);
+      }
+    },
   });
+
+  // Enter→next-field navigation inside the New Ledger modal form.
+  const handleModalKeyDown = useFormKeyboardNav(modalFormRef);
 
   const handleCreateLedger = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -228,6 +265,7 @@ export const ChartOfAccountsPage: React.FC = () => {
               <input
                 type="text"
                 autoFocus
+                data-search-input
                 className="w-full border border-line bg-card rounded pl-7 pr-2 py-1.5 text-xs text-ink focus:outline-none focus:ring-1 focus:ring-slate-500/40 focus:border-slate-500"
                 value={draftSearchTerm}
                 onChange={(e) => setDraftSearchTerm(e.target.value)}
@@ -516,13 +554,21 @@ export const ChartOfAccountsPage: React.FC = () => {
               </button>
             </div>
 
-            <form onSubmit={handleCreateLedger} className="p-3 space-y-2">
+            <form
+              ref={modalFormRef}
+              onSubmit={handleCreateLedger}
+              onKeyDown={handleModalKeyDown}
+              className="p-3 space-y-2"
+            >
               <div>
                 <label className="block mb-0.5 text-[13px] uppercase tracking-wide font-semibold text-ink-subtle">
                   Ledger Code <span className="text-red-500">*</span>
                 </label>
                 <input
+                  ref={codeInputRef}
                   type="text"
+                  data-nav
+                  name="code"
                   value={formData.code}
                   onChange={(e) => setFormData({ ...formData, code: e.target.value.toUpperCase() })}
                   placeholder="e.g. ACC-1001"
@@ -537,6 +583,7 @@ export const ChartOfAccountsPage: React.FC = () => {
                 </label>
                 <input
                   type="text"
+                  data-nav
                   value={formData.name}
                   onChange={(e) => setFormData({ ...formData, name: e.target.value })}
                   placeholder="e.g. Office Stationery Expenses"
@@ -571,13 +618,25 @@ export const ChartOfAccountsPage: React.FC = () => {
                 <label className="block mb-0.5 text-[13px] uppercase tracking-wide font-semibold text-ink-subtle">
                   Group Name <span className="text-red-500">*</span>
                 </label>
-                <input
-                  type="text"
+                <CreatableSelectInput
+                  label=""
+                  name="group"
                   value={formData.group}
-                  onChange={(e) => setFormData({ ...formData, group: e.target.value })}
-                  placeholder="e.g. Administrative Expenses, Bank Accounts"
-                  className="w-full px-2 py-1.5 border border-line bg-card rounded text-xs text-ink focus:outline-none focus:ring-1 focus:ring-slate-500/40 focus:border-slate-500"
-                  required
+                  options={(() => {
+                    const existing = Array.from(
+                      new Set(ledgers.map((l) => l.group).filter(Boolean) as string[])
+                    );
+                    // Keep the just-typed/created group visible even before it is
+                    // saved as a real ledger group.
+                    if (formData.group && !existing.includes(formData.group)) {
+                      existing.push(formData.group);
+                    }
+                    return existing
+                      .sort((a, b) => a.localeCompare(b))
+                      .map((g) => ({ label: g, value: g }));
+                  })()}
+                  onChange={(val) => setFormData({ ...formData, group: (val as string) || "" })}
+                  onCreateOption={(input) => setFormData({ ...formData, group: input })}
                 />
               </div>
 

@@ -369,6 +369,8 @@ const AmountReceivablePage: React.FC = () => {
     const header = ["Customer"];
     if (options.showMobile) header.push("Mobile");
     header.push("Net Balance");
+    header.push("Dr/Cr");
+    header.push("Overdue");
     if (options.showTxnDate) header.push("Transaction Date");
     if (options.showDays) header.push("Days");
     lines.push(header);
@@ -376,6 +378,8 @@ const AmountReceivablePage: React.FC = () => {
       const line: string[] = [options.shownBy === "code" ? r.customerCode : r.firmName];
       if (options.showMobile) line.push(r.phone || "");
       line.push(fmt(r.netBalance));
+      line.push(r.netBalance >= 0 ? "Dr" : "Cr");
+      line.push(r.isOverdue ? "Yes" : "No");
       if (options.showTxnDate) line.push(r.lastTransactionDate ? displayDate(r.lastTransactionDate) : "");
       if (options.showDays) line.push(String(getDaysElapsed(r.lastTransactionDate, asOnDate)));
       lines.push(line);
@@ -384,6 +388,8 @@ const AmountReceivablePage: React.FC = () => {
     const totalLine: string[] = ["TOTAL"];
     if (options.showMobile) totalLine.push("");
     totalLine.push(fmt(totals.net));
+    totalLine.push(totals.net >= 0 ? "Dr" : "Cr");
+    totalLine.push("");
     if (options.showTxnDate) totalLine.push("");
     if (options.showDays) totalLine.push("");
     lines.push(totalLine);

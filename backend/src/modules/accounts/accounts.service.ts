@@ -734,14 +734,49 @@ class AccountsService {
       return null;
     };
 
+    // Bill sundry rows are stored as { type, rate, amount } where `type` is a
+    // code like "LORRY_FREIGHT_PLUS" / "DISCOUNT_MINUS". Decode it to the human
+    // label (e.g. "Lorry Freight (+)") so it reads the same as on the invoice.
+    const SUNDRY_TYPE_LABELS: Record<string, string> = {
+      BILL_TAX_MINUS: "Bill Tax (-)", BILL_TAX_PLUS: "Bill Tax (+)",
+      DISCOUNT_MINUS: "Discount (-)", DISCOUNT_PLUS: "Discount (+)",
+      LORRY_FREIGHT_MINUS: "Lorry Freight (-)", LORRY_FREIGHT_PLUS: "Lorry Freight (+)",
+      OTHERS_MINUS: "Others (-)", OTHERS_PLUS: "Others (+)",
+      ROUND_OFF_MINUS: "Round Off (-)", ROUND_OFF_PLUS: "Round Off (+)",
+    };
+    const sundryTypeLabel = (type: string): string => {
+      if (SUNDRY_TYPE_LABELS[type]) return SUNDRY_TYPE_LABELS[type];
+      const parts = String(type || "").split("_");
+      if (parts.length >= 2) {
+        const sign = parts[parts.length - 1];
+        const name = parts.slice(0, -1)
+          .map((w) => w.charAt(0) + w.slice(1).toLowerCase())
+          .join(" ");
+        const suffix = sign === "MINUS" ? "(-)" : sign === "PLUS" ? "(+)" : "";
+        return `${name} ${suffix}`.trim();
+      }
+      // Bare single-word code (no sign suffix): title-case it so an odd/legacy
+      // value reads as "Discount" rather than raw "DISCOUNT".
+      const t = String(type || "").trim();
+      return t ? t.charAt(0) + t.slice(1).toLowerCase() : "";
+    };
+
     // Normalise bill sundry to Array<{ label, amount }> regardless of shape.
-    const normaliseSundry = (bs: any): Array<{ label: string; amount: number }> => {
+    const normaliseSundry = (bs: any): Array<{ label: string; amount: number; rate: number | null }> => {
       if (!bs) return [];
       const arr = Array.isArray(bs) ? bs : Array.isArray(bs?.items) ? bs.items : [];
       return arr
         .map((s: any) => ({
-          label: String(s?.name ?? s?.label ?? s?.title ?? "").trim(),
+          label: String(
+            s?.name ?? s?.label ?? s?.title ?? (s?.type ? sundryTypeLabel(s.type) : "")
+          ).trim(),
           amount: Number(s?.amount ?? s?.value ?? 0),
+          // Percentage rate (e.g. Discount @ 10%) when the sundry was entered as
+          // a %; null for flat-amount sundries like a fixed Lorry Freight.
+          rate:
+            s?.rate != null && String(s.rate).trim() !== "" && Number(s.rate) !== 0
+              ? Number(s.rate)
+              : null,
         }))
         .filter((s: { label: string; amount: number }) => s.label && Number.isFinite(s.amount) && s.amount !== 0);
     };
@@ -777,7 +812,7 @@ class AccountsService {
           })),
           transport: null as string | null,
           numberOfBundle: null as number | null,
-          billSundry: [] as Array<{ label: string; amount: number }>,
+          billSundry: [] as Array<{ label: string; amount: number; rate: number | null }>,
         },
       ])
     );
@@ -1235,6 +1270,9 @@ class AccountsService {
       const lower = g.toLowerCase();
 
       if (type === "EQUITY") {
+        if (lower.includes("reserve") || lower.includes("surplus") || lower.includes("retained")) {
+          return { primaryGroup: "Capital Account", group: "Reserves & Surplus" };
+        }
         const sub = lower === "equity" || lower === "opening balance equity" ? "Capital A/c" : g;
         return { primaryGroup: "Capital Account", group: sub };
       }
@@ -1242,6 +1280,9 @@ class AccountsService {
       if (type === "LIABILITY") {
         if (code === "CRED-001" || lower.includes("creditor")) {
           return { primaryGroup: "Current Liabilities", group: "Sundry Creditors" };
+        }
+        if (lower.includes("provision")) {
+          return { primaryGroup: "Current Liabilities", group: "Provisions" };
         }
         if (lower.includes("tax") || lower.includes("duties") || lower.includes("gst") || lower.includes("tds") || lower.includes("tcs")) {
           return { primaryGroup: "Current Liabilities", group: "Duties & Taxes" };
@@ -1291,6 +1332,12 @@ class AccountsService {
       if (lower.includes("invest")) {
         return { primaryGroup: "Investments", group: g };
       }
+      // Loans & Advances AFTER fixed/investments so an asset named e.g.
+      // "Vehicle Loan" / "Machinery Advance" is classed by its stronger
+      // asset-type keyword rather than the broad "loan"/"advance" match.
+      if (lower.includes("advance") || lower.includes("loans & advances") || lower.includes("loan")) {
+        return { primaryGroup: "Current Assets", group: "Loans & Advances" };
+      }
       return {
         primaryGroup: "Current Assets",
         group: lower === "current assets" ? "Other Current Assets" : g,
@@ -1332,7 +1379,7 @@ class AccountsService {
     // otherwise dropping 0.01 residual balances creates an artificial Balance Sheet difference.
     const totalAssets = assets.reduce((s, a) => s + a.balance, 0);
     const totalLiabilities = liabilities.reduce((s, l) => s + l.balance, 0);
-    const totalEquity = equity.reduce((s, e) => e + e.balance, 0);
+    const totalEquity = equity.reduce((s, e) => s + e.balance, 0);
 
     // Apply zero balance filter (default: hide zero rows)
     if (!options.showZeroBalance) {

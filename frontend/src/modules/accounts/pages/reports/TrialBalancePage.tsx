@@ -448,10 +448,11 @@ const TrialBalancePage: React.FC = () => {
       for (const r of filteredRows) {
         const dr = Math.abs(r.debitBalance) < 0.01 ? "0.00" : r.debitBalance.toFixed(2);
         const cr = Math.abs(r.creditBalance) < 0.01 ? "0.00" : r.creditBalance.toFixed(2);
+        const accountCell = csvCell(options.accountBy === "code" ? r.code : r.name);
         lines.push(
           options.showParentGroup
-            ? [csvCell(r.name), csvCell(normalizeTBGroup(r)), dr, cr, ""]
-            : [csvCell(r.name), dr, cr, ""]
+            ? [accountCell, csvCell(normalizeTBGroup(r)), dr, cr, ""]
+            : [accountCell, dr, cr, ""]
         );
       }
       lines.push([]);

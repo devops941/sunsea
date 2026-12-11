@@ -873,26 +873,52 @@ export const LedgerStatementPage: React.FC = () => {
       return { csvData: [], csvColumns: [], csvFilename: "Ledger_Statement.csv" };
     const isMulti = statement.mode === "multi";
     const columns = [
-      { header: "Date", accessor: (item: any) => formatDate(item.date) },
-      { header: "DC No", accessor: (item: any) => item.dcNo || "-" },
-      { header: "Voucher No", accessor: (item: any) => ledgerVoucherLabel(item.voucherNo) },
-      { header: "Type", accessor: (item: any) => item.voucherType },
-      ...(isMulti ? [{ header: "Account", accessor: (item: any) => item.accountName || "-" }] : []),
-      { header: "Particulars", accessor: (item: any) => item.particulars },
-      { header: "Narration", accessor: (item: any) => item.narration || "-" },
-      { header: "Debit (Dr)", accessor: (item: any) => item.debit },
-      { header: "Credit (Cr)", accessor: (item: any) => item.credit },
-      { header: "Running Balance", accessor: (item: any) => item.runningBalance },
+      { header: "Date", accessor: (item: any) => item.__detail ? "" : formatDate(item.date) },
+      { header: "DC No", accessor: (item: any) => item.__detail ? "" : (item.dcNo || "-") },
+      { header: "Voucher No", accessor: (item: any) => item.__detail ? "" : ledgerVoucherLabel(item.voucherNo) },
+      { header: "Type", accessor: (item: any) => item.__detail ? "" : item.voucherType },
+      ...(isMulti ? [{ header: "Account", accessor: (item: any) => item.__detail ? "" : (item.accountName || "-") }] : []),
+      { header: "Particulars", accessor: (item: any) => item.__detail ? `    ${item.__text}` : item.particulars },
+      { header: "Narration", accessor: (item: any) => item.__detail ? "" : (item.narration || "-") },
+      { header: "Debit (Dr)", accessor: (item: any) => item.__detail ? "" : item.debit },
+      { header: "Credit (Cr)", accessor: (item: any) => item.__detail ? "" : item.credit },
+      { header: "Running Balance", accessor: (item: any) => item.__detail ? "" : item.runningBalance },
     ];
+    // Expand each voucher with its on-screen sub-detail lines (Transport,
+    // Bundles, DC No, item rows, bill sundry) so the export matches the screen.
+    // Gated by the same "Show Items Details?" option.
+    const expanded: any[] = [];
+    for (const e of filteredEntries as any[]) {
+      expanded.push(e);
+      if (!options.itemDetails) continue;
+      const meta = e.meta;
+      const details: string[] = [];
+      if (meta?.transport) details.push(`Transport : ${meta.transport}`);
+      if (meta?.numberOfBundle != null) details.push(`Bundles : ${meta.numberOfBundle}`);
+      if (e.dcNo) details.push(`DC No : ${e.dcNo}`);
+      if (Array.isArray(e.items)) {
+        e.items.forEach((it: any) => {
+          details.push(
+            `${it.description}  ${formatAmount(Number(it.quantity))}${it.uom ? ` ${it.uom}` : ""} @ ₹${formatAmount(Number(it.unitPrice))} = ₹${formatAmount(Number(it.amount))}`
+          );
+        });
+      }
+      if (Array.isArray(meta?.billSundry)) {
+        meta.billSundry.forEach((bs: any) => {
+          details.push(`${bs.label}${bs.rate ? ` @ ${bs.rate}%` : ""} : ₹${formatAmount(Number(bs.amount))}`);
+        });
+      }
+      for (const d of details) expanded.push({ __detail: true, __text: d });
+    }
     const nameForFile = isMulti
       ? (statement as any).label?.replace(/\s+/g, "_") || "Combined"
       : (statement as any).ledger?.code || "Ledger";
     return {
-      csvData: filteredEntries,
+      csvData: expanded,
       csvColumns: columns,
       csvFilename: `Ledger_Statement_${nameForFile}_${new Date().toISOString().split("T")[0]}.csv`,
     };
-  }, [statement, filteredEntries]);
+  }, [statement, filteredEntries, options.itemDetails]);
 
   // Auto-select the first row as soon as the table has entries. Reset when
   // filter/dates change (statement id or entries length changes).
@@ -2737,7 +2763,7 @@ export const LedgerStatementPage: React.FC = () => {
                       if (meta?.billSundry && meta.billSundry.length > 0) {
                         meta.billSundry.forEach((bs: any, i: number) => {
                           rows.push(subRow(`${row.id}-bs-${i}`, (
-                            <>{bs.label} : ₹{formatAmount(Number(bs.amount))}</>
+                            <>{bs.label}{bs.rate ? ` @ ${bs.rate}%` : ""} : ₹{formatAmount(Number(bs.amount))}</>
                           )));
                         });
                       }

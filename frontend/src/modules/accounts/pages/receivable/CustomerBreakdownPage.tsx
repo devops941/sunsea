@@ -156,7 +156,7 @@ export const CustomerBreakdownPage: React.FC = () => {
           { header: "Invoice No", accessor: (item: any) => item.invoiceNo },
           { header: "Date", accessor: (item: any) => formatDate(item.date) },
           { header: "Due Date", accessor: (item: any) => formatDate(item.dueDate) },
-          { header: "Invoice Amount", accessor: (item: any) => item.amount },
+          { header: "Invoice Amount", accessor: (item: any) => Number(item.amount).toFixed(2) },
         ],
         csvFilename: `${firmName}_Invoices_${new Date().toISOString().split("T")[0]}.csv`,
       };
@@ -168,7 +168,6 @@ export const CustomerBreakdownPage: React.FC = () => {
           { header: "Date", accessor: (item: any) => formatDate(item.date) },
           { header: "Payment Mode", accessor: (item: any) => item.paymentMode || "General" },
           { header: "Amount Received", accessor: (item: any) => item.amount },
-          { header: "Reference No", accessor: (item: any) => item.referenceNo || "-" },
           { header: "Narration", accessor: (item: any) => item.narration || "-" },
         ],
         csvFilename: `${firmName}_Collections_${new Date().toISOString().split("T")[0]}.csv`,
@@ -182,7 +181,7 @@ export const CustomerBreakdownPage: React.FC = () => {
           { header: "Particulars", accessor: (item: any) => item.particulars },
           { header: "Debit (Dr)", accessor: (item: any) => item.debit },
           { header: "Credit (Cr)", accessor: (item: any) => item.credit },
-          { header: "Running Balance", accessor: (item: any) => item.runningBalance },
+          { header: "Running Balance", accessor: (item: any) => Number(item.runningBalance).toFixed(2) },
         ],
         csvFilename: `${firmName}_Ledger_Statement_${new Date().toISOString().split("T")[0]}.csv`,
       };

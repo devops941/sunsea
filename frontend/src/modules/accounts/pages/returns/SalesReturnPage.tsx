@@ -262,19 +262,6 @@ export const SalesReturnPage: React.FC = () => {
     }
   }, [whatsappReturn, recipientPhone]);
 
-  const fetchSalesReturnsForExport = useCallback(async () => {
-    try {
-      const list = await returnService.fetchSalesReturns({
-        sortBy: (sortOrder === "asc" || sortOrder === "desc") ? "customer" : undefined,
-        sortOrder: (sortOrder === "asc" || sortOrder === "desc") ? sortOrder : undefined,
-      });
-      if (Array.isArray(list) && list.length > 0) return list;
-    } catch (e) {
-      console.warn("fetchSalesReturns failed, using current returns:", e);
-    }
-    return Array.isArray(returns) ? returns : [];
-  }, [returns, sortOrder]);
-
   const { csvColumns, csvFilename } = useMemo(() => {
     const columns = [
       { header: "Return No", accessor: (item: any) => item.returnNo || "" },
@@ -499,7 +486,7 @@ export const SalesReturnPage: React.FC = () => {
 
             {can("sales-returns.export") && (
               <ExportCSVButton
-                fetchData={fetchSalesReturnsForExport}
+                data={filteredReturns}
                 columns={csvColumns}
                 filename={csvFilename}
                 text="Export"
