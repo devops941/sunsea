@@ -2,7 +2,9 @@
 class ApiConstants {
   ApiConstants._();
 
+  //static const String _productionBaseUrl = 'http://192.168.1.16:5000/api';
   static const String _productionBaseUrl = 'https://106.51.102.83/api';
+
 
   static String get baseUrl => _productionBaseUrl;
 

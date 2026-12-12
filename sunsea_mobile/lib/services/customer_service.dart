@@ -135,4 +135,83 @@ class CustomerService {
 
     return [];
   }
+
+  /// Fetches cheque collection entries for the given customer from:
+  /// GET /sales-reps/:repId/collection-entries?paymentMode=CHEQUE
+  /// Returns [] on any error — cheque history is supplementary and must not break the main history.
+  Future<List<CollectionHistoryItem>> fetchCustomerChequeHistory(
+    String customerId, {
+    String? token,
+  }) async {
+    try {
+      final effectiveToken = token ??
+          AuthService.currentLoggedInUser?.token ??
+          ApiClient.globalAuthToken;
+
+      if (effectiveToken != null && effectiveToken.isNotEmpty) {
+        _apiClient.setAuthToken(effectiveToken);
+      }
+
+      final sanitizedId = customerId.trim();
+      if (sanitizedId.isEmpty) return [];
+
+      final repId = await DailyRouteService(apiClient: _apiClient)
+          .resolveEffectiveRepId(token: effectiveToken);
+      if (repId.isEmpty) {
+        debugPrint('⚠️ [CustomerService] Cannot fetch cheque history: repId is empty');
+        return [];
+      }
+
+      final url = '/sales-reps/$repId/collection-entries?paymentMode=CHEQUE';
+      debugPrint('🧾 [CustomerService] Fetching cheque history from $url...');
+      final response = await _apiClient.get(url);
+
+      List<dynamic>? entriesList;
+      if (response is Map<String, dynamic>) {
+        final dataPayload = response['data'];
+        if (dataPayload is Map<String, dynamic>) {
+          entriesList = dataPayload['entries'] as List?;
+        } else if (dataPayload is List) {
+          entriesList = dataPayload;
+        }
+      }
+
+      if (entriesList == null) {
+        debugPrint('⚠️ [CustomerService] No cheque entries found in response');
+        return [];
+      }
+
+      final filtered = entriesList
+          .whereType<Map<String, dynamic>>()
+          .where((entry) => entry['customerId']?.toString() == sanitizedId)
+          .toList();
+
+      final items = filtered.map((entry) {
+        final rawStatus = entry['status']?.toString() ?? '';
+        final friendlyStatus = switch (rawStatus) {
+          'CHEQUE_PENDING' => 'Pending',
+          'CHEQUE_HANDED_OVER' => 'Handed Over',
+          'CHEQUE_APPROVED' => 'Approved',
+          'CHEQUE_REJECTED' => 'Rejected',
+          _ => '',
+        };
+
+        return CollectionHistoryItem.fromApiJson({
+          'amount': entry['collectedAmount'],
+          'date': entry['entryDate'],
+          'paymentMode': 'CHEQUE',
+          'referenceNo': entry['referenceNo'],
+          'voucherNo': 'Cheque',
+          'narration': friendlyStatus,
+          'postedToLedger': false,
+        });
+      }).toList();
+
+      debugPrint('✅ [CustomerService] Loaded ${items.length} cheque records for customer $sanitizedId');
+      return items;
+    } catch (e) {
+      debugPrint('⚠️ [CustomerService] Failed to load cheque history for $customerId: $e');
+      return [];
+    }
+  }
 }

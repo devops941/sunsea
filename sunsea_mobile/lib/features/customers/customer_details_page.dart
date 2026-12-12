@@ -44,9 +44,12 @@ class _CustomerDetailsPageState extends State<CustomerDetailsPage> {
 
     try {
       final records = await _customerService.fetchCustomerPaymentHistory(customerId);
+      final cheques = await _customerService.fetchCustomerChequeHistory(customerId);
+      final merged = [...records, ...cheques];
+      merged.sort((a, b) => b.rawDate.compareTo(a.rawDate));
       if (mounted) {
         setState(() {
-          _paymentHistory = records;
+          _paymentHistory = merged;
         });
       }
     } catch (e) {

@@ -14,6 +14,7 @@ class CollectionHistoryItem {
   final String? referenceNo;
   final String? narration;
   final bool postedToLedger;
+  final String rawDate;
 
   const CollectionHistoryItem({
     required this.date,
@@ -23,6 +24,7 @@ class CollectionHistoryItem {
     this.referenceNo,
     this.narration,
     this.postedToLedger = true,
+    this.rawDate = '',
   });
 
   factory CollectionHistoryItem.fromApiJson(Map<String, dynamic> json) {
@@ -58,6 +60,7 @@ class CollectionHistoryItem {
       referenceNo: ref.isNotEmpty ? ref : null,
       narration: narr?.isNotEmpty == true ? narr : null,
       postedToLedger: json['postedToLedger'] != false,
+      rawDate: rawDate,
     );
   }
 }
