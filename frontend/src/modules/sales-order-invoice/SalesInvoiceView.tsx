@@ -798,7 +798,7 @@ const SalesInvoiceView: React.FC = () => {
                                     <div className="flex-1 p-3 flex flex-col justify-between">
                                         <div></div>
                                         <div className="text-right font-bold mt-10">
-                                            For {company?.legalName || company?.companyName || "Company"}
+                                            Authorised Signatory
                                         </div>
                                     </div>
                                 </div>

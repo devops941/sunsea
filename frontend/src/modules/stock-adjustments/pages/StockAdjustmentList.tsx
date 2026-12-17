@@ -136,6 +136,14 @@ const getStockAdjustmentSourceInfo = (item: any) => {
     };
   }
 
+  if (srcDoc.includes("sales_return") || srcDoc === "sales return" || type.includes("sales_return")) {
+    return {
+      module: "Sales Return",
+      detail: item.sourceDocId ? `#${item.sourceDocId}` : "",
+      badgeClass: "bg-amber-50 text-amber-700 border-amber-200",
+    };
+  }
+
   if (srcDoc.includes("sales") || srcDoc.includes("so") || srcDoc.includes("dispatch")) {
     return {
       module: "Sales",

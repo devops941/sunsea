@@ -238,10 +238,6 @@ const SalesReturnView: React.FC = () => {
         }
     };
 
-    const companyName = company?.legalName || company?.companyName || "Company";
-    const companyAddr = [company?.addressLine1 || company?.address || "", company?.city || "", company?.state || ""]
-        .filter(Boolean).join(", ");
-
     return (
         <div className="flex bg-page overflow-hidden h-[calc(100vh-115px)] print:block print:h-auto print:overflow-visible print:bg-white">
 
@@ -342,11 +338,38 @@ const SalesReturnView: React.FC = () => {
                             #printable-credit-note { background: #fff !important; }
                             @media print {
                                 @page { size: A4 portrait; margin: 10mm; }
-                                html, body { background: #fff !important; height: auto; overflow: visible !important; margin: 0 !important; padding: 0 !important; }
+                                html, body {
+                                    background: #fff !important;
+                                    height: auto;
+                                    overflow: visible !important;
+                                    margin: 0 !important;
+                                    padding: 0 !important;
+                                }
                                 body * { visibility: hidden !important; }
-                                #printable-credit-note, #printable-credit-note * { visibility: visible !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-                                #printable-credit-note { position: absolute; left: 0; top: 0; width: 100%; box-shadow: none !important; margin: 0 !important; padding: 6mm !important; font-size: 11px !important; }
-                                .no-print { display: none !important; }
+                                #printable-credit-note,
+                                #printable-credit-note * {
+                                    visibility: visible !important;
+                                    -webkit-print-color-adjust: exact;
+                                    print-color-adjust: exact;
+                                }
+                                #printable-credit-note {
+                                    position: absolute;
+                                    left: 0; top: 0;
+                                    width: 100%;
+                                    box-shadow: none !important;
+                                    margin: 0 !important;
+                                    padding: 4mm !important;
+                                    font-size: 12px !important;
+                                    border-width: 1.5px !important;
+                                }
+                                #printable-credit-note table {
+                                    font-size: 11px !important;
+                                }
+                                #printable-credit-note td,
+                                #printable-credit-note th {
+                                    padding: 2px 4px !important;
+                                }
+                                .no-print { display: none !important; visibility: hidden !important; }
                             }
                         `}</style>
 
@@ -358,12 +381,10 @@ const SalesReturnView: React.FC = () => {
                             {/* Header */}
                             <div className="text-center border-b-[2px] border-black pb-2 pt-3 px-4">
                                 <div className="text-[11px] italic text-gray-500">Credit Note</div>
-                                <div className="flex justify-between items-center mt-1">
+                                <div className="relative flex items-center justify-center mt-1">
                                     <div className="text-[22px] font-bold tracking-[2px]">ESTIMATE</div>
-                                    <div className="text-[18px] font-bold">{fy}</div>
+                                    <div className="absolute right-0 text-[18px] font-bold">{fy}</div>
                                 </div>
-                                <div className="text-[13px] font-bold">{companyName}</div>
-                                {companyAddr && <div className="text-[11px]">{companyAddr}</div>}
                             </div>
 
                             {/* Party + Credit Note fields */}

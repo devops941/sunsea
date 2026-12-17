@@ -33,6 +33,11 @@ function isOutwardTxn(txnType: string, rawQty: number): boolean {
   );
 }
 
+function primaryUom(uom?: string | null, fallback = "KG"): string {
+  const first = String(uom || "").split(",")[0].trim();
+  return first || fallback;
+}
+
 function extractRefDocFromRemarks(remarks?: string | null): string {
   if (!remarks) return "";
   const match = remarks.match(/\b((?:GRN|PRT|SRT|ADJ|SJ|INV|PO|DC)-\d{2,6}(?:-\d{2,6})?)\b/i);
@@ -124,8 +129,9 @@ class StockLedgerService {
         itemType: "RAW_MATERIAL" as const,
         itemCode: t.rawMaterialId,
         itemName: t.rawMaterial?.materialName || t.rawMaterialId,
-        uom: t.rawMaterial?.baseUom || "KG",
+        uom: primaryUom(t.rawMaterial?.baseUom, "KG"),
         txnDateTime: t.txnDateTime,
+        createdAt: t.createdAt,
         storeId: t.storeId,
         storeName: t.store?.storeName || t.storeId,
         txnType: t.txnType,
@@ -139,8 +145,9 @@ class StockLedgerService {
         itemType: "FINISHED_GOOD" as const,
         itemCode: t.product?.productCode || String(t.productItemId),
         itemName: t.product?.productName || String(t.productItemId),
-        uom: t.product?.uom?.uomCode || "PCS",
+        uom: primaryUom(t.product?.uom?.uomCode, "PCS"),
         txnDateTime: t.txnDateTime,
+        createdAt: t.createdAt,
         storeId: t.storeId,
         storeName: t.store?.storeName || t.storeId,
         txnType: t.txnType,
@@ -148,7 +155,11 @@ class StockLedgerService {
         refDoc: t.relatedDocNo || t.productionOrderId || t.invoiceId || t.deliveryChallanId || "",
         remarks: t.remarks || "",
       })),
-    ].sort((a, b) => new Date(a.txnDateTime).getTime() - new Date(b.txnDateTime).getTime());
+    ].sort((a, b) => {
+      const timeDiff = new Date(a.txnDateTime).getTime() - new Date(b.txnDateTime).getTime();
+      if (timeDiff !== 0) return timeDiff;
+      return new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
+    });
 
     const netFromStartByKey = new Map<string, number>();
     for (const t of combinedTxns) {
@@ -259,7 +270,7 @@ class StockLedgerService {
         id: rm.rawMaterialId,
         code: rm.rawMaterialId,
         name: rm.materialName,
-        uom: rm.baseUom,
+        uom: primaryUom(rm.baseUom, "KG"),
         currentStock: Number(rm.onHandQty || 0),
       };
 

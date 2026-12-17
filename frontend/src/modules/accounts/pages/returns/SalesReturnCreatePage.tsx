@@ -1283,8 +1283,6 @@ export const SalesReturnCreatePage: React.FC = () => {
     const fy = rDate.getMonth() >= 3
       ? `${rDate.getFullYear()}-${String(rDate.getFullYear() + 1).slice(2)}`
       : `${rDate.getFullYear() - 1}-${String(rDate.getFullYear()).slice(2)}`;
-    const compName = company?.legalName || company?.companyName || "Company";
-    const compAddr = [company?.addressLine1 || (company as any)?.address || "", company?.city || "", company?.state || ""].filter(Boolean).join(", ");
 
     return (
       <div
@@ -1294,12 +1292,10 @@ export const SalesReturnCreatePage: React.FC = () => {
       >
         <div className="text-center border-b-[2px] border-black pb-2 pt-3 px-4">
           <div className="text-[11px] italic text-gray-500">Credit Note</div>
-          <div className="flex justify-between items-center mt-1">
+          <div className="relative flex items-center justify-center mt-1">
             <div className="text-[22px] font-bold tracking-[2px]">ESTIMATE</div>
-            <div className="text-[18px] font-bold">{fy}</div>
+            <div className="absolute right-0 text-[18px] font-bold">{fy}</div>
           </div>
-          <div className="text-[13px] font-bold">{compName}</div>
-          {compAddr && <div className="text-[11px]">{compAddr}</div>}
         </div>
         <div className="flex border-b border-black">
           <div className="flex-[1.2] border-r border-black p-3">
@@ -1737,27 +1733,72 @@ export const SalesReturnCreatePage: React.FC = () => {
                   return;
                 }
                 const refNo = isEditMode && originalReturnNo ? originalReturnNo : previewReturnNo;
-                saveStockJournalClipboard({
-                  source: "SALES_RETURN",
-                  copiedAt: new Date().toISOString(),
-                  refNo,
-                  storeId: storeId || "",
-                  narration: narration.trim() || (refNo ? `From Sales Return ${refNo}` : "From Sales Return"),
-                  items: validLines.map((l) => {
+                const gradeName = getGradeName();
+                const copiedItems: {
+                  itemType: "RAW_MATERIAL" | "FINISHED_GOOD" | "SALES_PRODUCT";
+                  itemId: string;
+                  quantity: string;
+                  uom: string;
+                  rate: string;
+                  remarks: string;
+                }[] = [];
+
+                validLines.forEach((l) => {
+                  const includedComps = (l.components || []).filter((c) => c.included);
+                  if (includedComps.length > 0) {
+                    const autoTotal = includedComps.reduce((sum, comp) => {
+                      const prod = allProducts.find((p: any) => Number(p.id) === comp.componentProductId);
+                      let price = Number(prod?.rate || 0);
+                      if (gradeName && prod?.gradeRates && typeof prod.gradeRates === "object") {
+                        const gp = (prod.gradeRates as any)[gradeName];
+                        if (gp !== undefined && gp !== null && !isNaN(Number(gp))) price = Number(gp);
+                      }
+                      return sum + price * comp.perUnit;
+                    }, 0);
+
+                    includedComps.forEach((comp) => {
+                      const prod = allProducts.find((p: any) => Number(p.id) === comp.componentProductId);
+                      let basePrice = Number(prod?.rate || 0);
+                      if (gradeName && prod?.gradeRates && typeof prod.gradeRates === "object") {
+                        const gp = (prod.gradeRates as any)[gradeName];
+                        if (gp !== undefined && gp !== null && !isNaN(Number(gp))) basePrice = Number(gp);
+                      }
+                      const share = autoTotal > 0 ? (basePrice * comp.perUnit) / autoTotal : 1 / includedComps.length;
+                      const compUnitPrice = comp.perUnit > 0 ? (Number(l.unitPrice || 0) * share) / comp.perUnit : 0;
+
+                      copiedItems.push({
+                        itemType: "FINISHED_GOOD",
+                        itemId: String(comp.componentProductId),
+                        quantity: String(Number(l.quantity) * comp.perUnit),
+                        uom: l.uom || "",
+                        rate: String(Math.round(compUnitPrice * 100) / 100),
+                        remarks: l.reason || (refNo ? `Return ${refNo}` : "Sales Return"),
+                      });
+                    });
+                  } else {
                     const isSalesProd = salesProductsList.some(
                       (sp: any) => String(sp.id) === String(l.productId)
                     );
-                    return {
+                    copiedItems.push({
                       itemType: isSalesProd ? "SALES_PRODUCT" : "FINISHED_GOOD",
                       itemId: String(l.productId),
                       quantity: String(l.quantity),
                       uom: l.uom || "",
                       rate: String(l.unitPrice || 0),
                       remarks: l.reason || (refNo ? `Return ${refNo}` : "Sales Return"),
-                    };
-                  }),
+                    });
+                  }
                 });
-                toast.success(`Copied ${validLines.length} item(s) — open Stock Journal and click Paste!`);
+
+                saveStockJournalClipboard({
+                  source: "SALES_RETURN",
+                  copiedAt: new Date().toISOString(),
+                  refNo,
+                  storeId: storeId || "",
+                  narration: narration.trim() || (refNo ? `From Sales Return ${refNo}` : "From Sales Return"),
+                  items: copiedItems,
+                });
+                toast.success(`Copied ${copiedItems.length} item(s) — open Stock Journal and click Paste!`);
               }}
             />
             <CustomButton
@@ -1798,34 +1839,6 @@ export const SalesReturnCreatePage: React.FC = () => {
       {/* Sales Return Print Preview Modal */}
       {showPrintModal && (
         <>
-          <style>{`
-            @media print {
-              @page { size: A4 portrait; margin: 10mm; }
-              html, body { background: #fff !important; height: auto !important; overflow: visible !important; margin: 0 !important; padding: 0 !important; }
-              body * { visibility: hidden !important; }
-              #print-only-credit-note-create,
-              #print-only-credit-note-create * {
-                visibility: visible !important;
-                -webkit-print-color-adjust: exact;
-                print-color-adjust: exact;
-                color: #000 !important;
-                border-color: #000 !important;
-              }
-              #print-only-credit-note-create {
-                position: absolute !important;
-                left: 0 !important;
-                top: 0 !important;
-                width: 100% !important;
-                margin: 0 !important;
-                padding: 6mm !important;
-                box-shadow: none !important;
-                display: block !important;
-                background: #fff !important;
-                font-size: 11px !important;
-              }
-              .no-print { display: none !important; }
-            }
-          `}</style>
           <div className="fixed inset-0 z-50 overflow-y-auto no-print" data-escape-guarded={true}>
             <div
               className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm transition-opacity"
@@ -1877,9 +1890,52 @@ export const SalesReturnCreatePage: React.FC = () => {
 
       {/* Print-Only Credit Note Section */}
       {customerId && (
-        <div id="print-only-credit-note-create" className="hidden print:block">
-          {renderCreditNoteCard("printable-credit-note-print")}
-        </div>
+        <>
+          <style>{`
+            @media print {
+              @page { size: A4 portrait; margin: 10mm; }
+              html, body {
+                background: #fff !important;
+                height: auto !important;
+                overflow: visible !important;
+                margin: 0 !important;
+                padding: 0 !important;
+              }
+              body * { visibility: hidden !important; }
+              #print-only-credit-note-create,
+              #print-only-credit-note-create * {
+                visibility: visible !important;
+                -webkit-print-color-adjust: exact;
+                print-color-adjust: exact;
+                color: #000 !important;
+                border-color: #000 !important;
+              }
+              #print-only-credit-note-create {
+                position: absolute !important;
+                left: 0 !important;
+                top: 0 !important;
+                width: 100% !important;
+                margin: 0 !important;
+                padding: 4mm !important;
+                box-shadow: none !important;
+                display: block !important;
+                background: #fff !important;
+                font-size: 12px !important;
+              }
+              #print-only-credit-note-create table {
+                font-size: 11px !important;
+              }
+              #print-only-credit-note-create td,
+              #print-only-credit-note-create th {
+                padding: 2px 4px !important;
+              }
+              .no-print { display: none !important; visibility: hidden !important; }
+            }
+          `}</style>
+          <div id="print-only-credit-note-create" className="hidden print:block">
+            {renderCreditNoteCard("printable-credit-note-print")}
+          </div>
+        </>
       )}
 
       {/* Discard / Save Confirmation Modal on Esc or Back */}

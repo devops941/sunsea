@@ -72,7 +72,7 @@ export const StockLedgerPage: React.FC = () => {
         ...rawMaterials.map((r) => ({
           value: r.rawMaterialId,
           label: `${r.materialName} (${r.rawMaterialId})`,
-          subLabel: `RM • Stock: ${Number(r.onHandQty || 0)} ${r.baseUom}`,
+          subLabel: `RM • Stock: ${Number(r.onHandQty || 0)} ${(r.baseUom || "").split(",")[0].trim()}`,
         })),
         ...products.map((p) => ({
           value: String(p.id),
@@ -87,7 +87,7 @@ export const StockLedgerPage: React.FC = () => {
         ...rawMaterials.map((r) => ({
           value: r.rawMaterialId,
           label: `${r.materialName} (${r.rawMaterialId})`,
-          subLabel: `Stock: ${Number(r.onHandQty || 0)} ${r.baseUom}`,
+          subLabel: `Stock: ${Number(r.onHandQty || 0)} ${(r.baseUom || "").split(",")[0].trim()}`,
         })),
       ];
     }
@@ -258,7 +258,7 @@ export const StockLedgerPage: React.FC = () => {
       align: "right",
       render: (r) => (
         <span className="font-mono text-xs font-extrabold text-ink">
-          {r.balance} {r.uom || uom}
+          {r.balance} {(r.uom || uom || "").split(",")[0].trim()}
         </span>
       ),
     },

@@ -23,6 +23,7 @@ import FilterPopover from "../../../components/ui/FilterPopover/FilterPopover";
 import CommonConfirmModal from "../../../components/ui/CommonConfirmModal/CommonConfirmModal";
 import DataTable, { type DataTableColumn } from "../../../components/ui/table/DataTable";
 import { usePermission } from "../../../hooks/usePermission";
+import { convertToPrimaryUom, parseBaseUom } from "../../../utils/uomConversion";
 import { usePageShortcuts } from "../../../hooks/usePageShortcuts";
 import { useInfiniteList } from "../../../hooks/useInfiniteList";
 import { useSocket } from "../../../providers/SocketProvider";
@@ -208,10 +209,14 @@ export const StockJournalListPage: React.FC = () => {
       align: "center",
       render: (r) => {
         const src = (r.items || []).filter((i) => i.side === "SOURCE");
-        const qty = src.reduce((s, i) => s + Number(i.quantity || 0), 0);
+        const qty = src.reduce((s, i: any) => {
+          const baseStr = i.rawMaterial?.baseUom || i.product?.uom?.uomCode || i.uom || "";
+          return s + convertToPrimaryUom(Number(i.quantity || 0), i.uom || "", baseStr);
+        }, 0);
+        const firstUom = src[0] ? parseBaseUom((src[0] as any).rawMaterial?.baseUom || (src[0] as any).product?.uom?.uomCode || src[0].uom).primary : "";
         return (
           <span className="text-xs font-mono text-rose-500 font-semibold">
-            {src.length} item(s) • {qty}
+            {src.length} item(s) • {Number(qty.toFixed(3))}{firstUom && firstUom !== "N/A" ? ` ${firstUom}` : ""}
           </span>
         );
       },
@@ -221,10 +226,14 @@ export const StockJournalListPage: React.FC = () => {
       align: "center",
       render: (r) => {
         const dst = (r.items || []).filter((i) => i.side === "DESTINATION");
-        const qty = dst.reduce((s, i) => s + Number(i.quantity || 0), 0);
+        const qty = dst.reduce((s, i: any) => {
+          const baseStr = i.rawMaterial?.baseUom || i.product?.uom?.uomCode || i.uom || "";
+          return s + convertToPrimaryUom(Number(i.quantity || 0), i.uom || "", baseStr);
+        }, 0);
+        const firstUom = dst[0] ? parseBaseUom((dst[0] as any).rawMaterial?.baseUom || (dst[0] as any).product?.uom?.uomCode || dst[0].uom).primary : "";
         return (
           <span className="text-xs font-mono text-emerald-500 font-semibold">
-            {dst.length} item(s) • {qty}
+            {dst.length} item(s) • {Number(qty.toFixed(3))}{firstUom && firstUom !== "N/A" ? ` ${firstUom}` : ""}
           </span>
         );
       },

@@ -1320,10 +1320,7 @@ const PurchaseOrderForm: React.FC = () => {
           {/* Authorised Signatory Block */}
           <div className="mt-4 mb-3 flex justify-end px-4">
             <div className="text-right pt-2 min-w-[200px]">
-              <div className="text-[14px] font-semibold text-slate-700 mb-6">
-                for {company?.legalName || company?.companyName || "Company"}
-              </div>
-              <div className="font-bold text-[14px] text-slate-900 border-t border-black pt-1">
+              <div className="font-bold text-[14px] text-slate-900 border-t border-black pt-1 mt-10">
                 Authorised Signatory
               </div>
             </div>

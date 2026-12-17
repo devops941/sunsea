@@ -1936,9 +1936,7 @@ const InvoiceDetailPage: React.FC = () => {
                         <div className="text-slate-700">{form.remarks || "—"}</div>
                     </div>
                     <div className="w-[260px] p-3 flex flex-col justify-between text-right">
-                        <div className="text-[12px] font-semibold text-slate-700">
-                            for {company?.legalName || company?.companyName || "Company"}
-                        </div>
+                        <div />
                         <div className="font-bold text-[13px] text-slate-900 border-t border-black pt-1">
                             Authorised Signatory
                         </div>

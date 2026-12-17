@@ -47,6 +47,9 @@ class ReturnsController {
         const { getIO } = require("../../socket/socket");
         const io = getIO();
         io.emit("salesReturn:created", data);
+        io.emit("stockAdjustment:created", { source: "salesReturn" });
+        io.emit("finishedStock:updated", { source: "salesReturn" });
+        io.emit("inventory:stockUpdated", { source: "salesReturn" });
         io.emit("voucher:created", { source: "salesReturn" });
         io.emit("payment:created", { source: "salesReturn" });
         io.emit("accountLedger:updated", { source: "salesReturn" });
@@ -81,6 +84,9 @@ class ReturnsController {
         const { getIO } = require("../../socket/socket");
         const io = getIO();
         io.emit("salesReturn:updated", data);
+        io.emit("stockAdjustment:updated", { source: "salesReturn" });
+        io.emit("finishedStock:updated", { source: "salesReturn" });
+        io.emit("inventory:stockUpdated", { source: "salesReturn" });
         io.emit("voucher:created", { source: "salesReturn" });
         io.emit("payment:created", { source: "salesReturn" });
         io.emit("accountLedger:updated", { source: "salesReturn" });
@@ -194,6 +200,8 @@ class ReturnsController {
         const { getIO } = require("../../socket/socket");
         const io = getIO();
         io.emit("purchaseReturn:created", data);
+        io.emit("stockAdjustment:created", { source: "purchaseReturn" });
+        io.emit("inventory:stockUpdated", { source: "purchaseReturn" });
         io.emit("rawMaterial:updated", { source: "purchaseReturn" });
         io.emit("voucher:created", { source: "purchaseReturn" });
         io.emit("payment:created", { source: "purchaseReturn" });
@@ -228,6 +236,8 @@ class ReturnsController {
         const { getIO } = require("../../socket/socket");
         const io = getIO();
         io.emit("purchaseReturn:updated", data);
+        io.emit("stockAdjustment:updated", { source: "purchaseReturn" });
+        io.emit("inventory:stockUpdated", { source: "purchaseReturn" });
         io.emit("rawMaterial:updated", { source: "purchaseReturn" });
         io.emit("voucher:created", { source: "purchaseReturn" });
         io.emit("payment:created", { source: "purchaseReturn" });

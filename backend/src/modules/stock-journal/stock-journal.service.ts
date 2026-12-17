@@ -1,6 +1,48 @@
 import { prisma } from "../../config/prisma";
 import { ApiError } from "../../utils/ApiError";
 
+function normalizeUom(u?: string | null): string {
+  const s = String(u || "").trim().toLowerCase();
+  if (["kg", "kgs", "kilogram", "kilograms"].includes(s)) return "kg";
+  if (["g", "gm", "gms", "gram", "grams"].includes(s)) return "g";
+  if (["t", "ton", "tons", "tonne", "tonnes", "mt"].includes(s)) return "t";
+  if (["l", "lt", "ltr", "liter", "litre", "liters", "litres"].includes(s)) return "l";
+  if (["ml", "milliliter", "millilitre"].includes(s)) return "ml";
+  if (["m", "mtr", "meter", "metre"].includes(s)) return "m";
+  if (["cm", "centimeter", "centimetre"].includes(s)) return "cm";
+  if (["mm", "millimeter", "millimetre"].includes(s)) return "mm";
+  if (["dz", "doz", "dozen"].includes(s)) return "dz";
+  if (["ea", "each", "pc", "pcs", "piece", "pieces", "nos", "no", "unit", "units"].includes(s)) return "pcs";
+  return s;
+}
+
+function convertToBaseUom(qty: number, selectedUom?: string | null, baseUomStr?: string | null): number {
+  if (!baseUomStr || !selectedUom) return qty;
+  const primary = normalizeUom(baseUomStr.split(",")[0]);
+  const selected = normalizeUom(selectedUom);
+  if (!primary || !selected || primary === selected) return qty;
+
+  if (primary === "kg" && selected === "g") return qty / 1000;
+  if (primary === "kg" && selected === "t") return qty * 1000;
+  if (primary === "g" && selected === "kg") return qty * 1000;
+  if (primary === "g" && selected === "t") return qty * 1_000_000;
+  if (primary === "t" && selected === "kg") return qty / 1000;
+  if (primary === "t" && selected === "g") return qty / 1_000_000;
+
+  if (primary === "l" && selected === "ml") return qty / 1000;
+  if (primary === "ml" && selected === "l") return qty * 1000;
+
+  if (primary === "m" && selected === "cm") return qty / 100;
+  if (primary === "m" && selected === "mm") return qty / 1000;
+  if (primary === "cm" && selected === "m") return qty * 100;
+  if (primary === "mm" && selected === "m") return qty * 1000;
+
+  if (primary === "pcs" && selected === "dz") return qty * 12;
+  if (primary === "dz" && selected === "pcs") return qty / 12;
+
+  return qty;
+}
+
 interface AuditContext {
   userId?: string | null;
   adminId?: bigint | null;
@@ -88,13 +130,17 @@ class StockJournalService {
     actorId: string | null,
     reverse = false
   ) {
+    const now = new Date();
+    const effectiveTxnDate =
+      journalDate.toISOString().split("T")[0] === now.toISOString().split("T")[0]
+        ? now
+        : journalDate;
     for (const item of items) {
-      const qty = Number(item.quantity || 0);
-      if (qty <= 0) continue;
+      const rawQty = Number(item.quantity || 0);
+      if (rawQty <= 0) continue;
 
       // SOURCE removes stock (-), DESTINATION adds stock (+); reverse flips the sign
       const isOut = reverse ? item.side === "DESTINATION" : item.side === "SOURCE";
-      const delta = isOut ? -qty : qty;
       const txnType = reverse
         ? isOut
           ? "SJ_REVERSAL_OUT"
@@ -106,15 +152,18 @@ class StockJournalService {
       if (item.itemType === "RAW_MATERIAL" && item.rawMaterialId) {
         const rm = await tx.rawMaterial.findUnique({
           where: { rawMaterialId: item.rawMaterialId },
-          select: { rawMaterialId: true, materialName: true, onHandQty: true },
+          select: { rawMaterialId: true, materialName: true, baseUom: true, onHandQty: true },
         });
         if (!rm) throw new ApiError(404, `Raw material ${item.rawMaterialId} not found`);
 
-        const nextQty = Number(rm.onHandQty || 0) + delta;
+        const qty = Math.round(convertToBaseUom(rawQty, item.uom, rm.baseUom) * 1000000) / 1000000;
+        const delta = isOut ? -qty : qty;
+        const nextQty = Math.round((Number(rm.onHandQty || 0) + delta) * 1000000) / 1000000;
         if (nextQty < 0 && !reverse) {
+          const primaryUom = String(rm.baseUom || "").split(",")[0].trim();
           throw new ApiError(
             400,
-            `Insufficient stock for ${rm.materialName} (Available: ${Number(rm.onHandQty || 0)}, Required: ${qty})`
+            `Insufficient stock for ${rm.materialName} (Available: ${Number(rm.onHandQty || 0)} ${primaryUom}, Required: ${qty} ${primaryUom})`
           );
         }
 
@@ -129,17 +178,25 @@ class StockJournalService {
             rawMaterialId: item.rawMaterialId,
             txnType,
             qty,
-            txnDateTime: journalDate,
+            txnDateTime: effectiveTxnDate,
             remarks: `Stock Journal ${journalNo}${item.remarks ? ` - ${item.remarks}` : ""}`,
           },
         });
       } else if (item.itemType === "FINISHED_GOOD" && item.productItemId) {
         const prodId = BigInt(item.productItemId);
-        const existing = await tx.finishedGoodsStock.findUnique({
-          where: { storeId_productItemId: { storeId: item.storeId, productItemId: prodId } },
-        });
+        const [existing, product] = await Promise.all([
+          tx.finishedGoodsStock.findUnique({
+            where: { storeId_productItemId: { storeId: item.storeId, productItemId: prodId } },
+          }),
+          tx.product.findUnique({
+            where: { id: prodId },
+            select: { uom: { select: { uomCode: true } } },
+          }),
+        ]);
+        const qty = Math.round(convertToBaseUom(rawQty, item.uom, product?.uom?.uomCode || "PCS") * 1000000) / 1000000;
+        const delta = isOut ? -qty : qty;
         const currQty = Number(existing?.onHandQty || 0);
-        const nextQty = currQty + delta;
+        const nextQty = Math.round((currQty + delta) * 1000000) / 1000000;
 
         if (nextQty < 0 && !reverse) {
           throw new ApiError(
@@ -160,7 +217,7 @@ class StockJournalService {
             productItemId: prodId,
             txnType,
             qty,
-            txnDateTime: journalDate,
+            txnDateTime: effectiveTxnDate,
             relatedDocNo: journalNo,
             remarks: `Stock Journal ${journalNo}${item.remarks ? ` - ${item.remarks}` : ""}`,
             createdBy: actorId,
@@ -168,6 +225,8 @@ class StockJournalService {
         });
       } else if (item.itemType === "SALES_PRODUCT" && item.salesProductId) {
         const spId = BigInt(item.salesProductId);
+        const qty = rawQty;
+        const delta = isOut ? -qty : qty;
         const existing = await tx.salesProductStock.findUnique({
           where: { storeId_salesProductId: { storeId: item.storeId, salesProductId: spId } },
         });
@@ -234,7 +293,7 @@ class StockJournalService {
             include: {
               store: { select: { storeId: true, storeName: true } },
               rawMaterial: { select: { rawMaterialId: true, materialName: true, baseUom: true } },
-              product: { select: { id: true, productCode: true, productName: true } },
+              product: { select: { id: true, productCode: true, productName: true, uom: { select: { uomCode: true } } } },
               salesProduct: { select: { id: true, salesProductCode: true, salesProductName: true } },
             },
           },

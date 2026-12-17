@@ -23,6 +23,7 @@ import {
   readStockJournalClipboard,
   type StockJournalClipboardPayload,
 } from "../../../utils/stockJournalClipboard";
+import { getUomOptions, convertUomQty, parseBaseUom } from "../../../utils/uomConversion";
 import {
   STOCK_JOURNAL_TYPES,
   STOCK_JOURNAL_ITEM_TYPES,
@@ -191,7 +192,7 @@ export const StockJournalFormPage: React.FC = () => {
         return rawMaterials.map((r) => ({
           value: r.rawMaterialId,
           label: `${r.materialName} (${r.rawMaterialId})`,
-          subLabel: `Stock: ${Number(r.onHandQty || 0)} ${r.baseUom}`,
+          subLabel: `Stock: ${Number(r.onHandQty || 0)} ${parseBaseUom(r.baseUom).primary}`,
         }));
       }
       if (itemType === "FINISHED_GOOD") {
@@ -210,18 +211,75 @@ export const StockJournalFormPage: React.FC = () => {
     [rawMaterials, products, salesProducts]
   );
 
-  const resolveItemDefaults = useCallback(
-    (itemType: StockJournalItemType, itemId: string) => {
+  const getItemUomString = useCallback(
+    (itemType: StockJournalItemType, itemId: string): string => {
       if (itemType === "RAW_MATERIAL") {
         const rm = rawMaterials.find((r) => r.rawMaterialId === itemId);
-        return { uom: rm?.baseUom || "KG", rate: String(Number(rm?.rate || 0)) };
+        return rm?.baseUom || "kg";
       }
       if (itemType === "FINISHED_GOOD") {
         const pr = products.find((p) => String(p.id) === itemId);
-        return { uom: "PCS", rate: String(Number(pr?.rate || 0)) };
+        return pr?.uom?.uomCode || pr?.uom?.code || pr?.baseUom || "PCS";
       }
       const sp = salesProducts.find((s) => String(s.id) === itemId);
-      return { uom: "PCS", rate: String(Number(sp?.rate || 0)) };
+      return sp?.uom?.uomCode || "PCS";
+    },
+    [rawMaterials, products, salesProducts]
+  );
+
+  const resolveItemDefaults = useCallback(
+    (itemType: StockJournalItemType, itemId: string) => {
+      const uomStr = getItemUomString(itemType, itemId);
+      const primary = parseBaseUom(uomStr).primary;
+      const defaultUom = primary === "N/A" ? "PCS" : primary;
+      if (itemType === "RAW_MATERIAL") {
+        const rm = rawMaterials.find((r) => r.rawMaterialId === itemId);
+        return { uom: defaultUom, rate: String(Number(rm?.rate || 0)) };
+      }
+      if (itemType === "FINISHED_GOOD") {
+        const pr = products.find((p) => String(p.id) === itemId);
+        return { uom: defaultUom, rate: String(Number(pr?.rate || 0)) };
+      }
+      const sp = salesProducts.find((s) => String(s.id) === itemId);
+      return { uom: defaultUom, rate: String(Number(sp?.rate || 0)) };
+    },
+    [getItemUomString, rawMaterials, products, salesProducts]
+  );
+
+  const getLiveStock = useCallback(
+    (itemType: StockJournalItemType, itemId: string, activeStoreId?: string): { qty: number; uom: string } | null => {
+      if (!itemId) return null;
+      if (itemType === "RAW_MATERIAL") {
+        const rm = rawMaterials.find((r) => r.rawMaterialId === itemId);
+        if (!rm) return null;
+        const primary = parseBaseUom(rm.baseUom || "kg").primary;
+        return { qty: Number(rm.onHandQty || 0), uom: primary === "N/A" ? "kg" : primary };
+      }
+      if (itemType === "FINISHED_GOOD") {
+        const pr = products.find((p) => String(p.id) === itemId);
+        if (!pr) return null;
+        const stocks: any[] = Array.isArray(pr.finishedGoodsStocks) ? pr.finishedGoodsStocks : [];
+        let qty = 0;
+        if (stocks.length > 0) {
+          const match = activeStoreId ? stocks.find((s) => s.storeId === activeStoreId) : null;
+          qty = match ? Number(match.onHandQty || 0) : stocks.reduce((s, x) => s + Number(x.onHandQty || 0), 0);
+        } else {
+          qty = Number(pr.currentStock ?? pr.onHandQty ?? 0);
+        }
+        const primary = parseBaseUom(pr.uom?.uomCode || pr.uom?.code || pr.baseUom || "PCS").primary;
+        return { qty, uom: primary === "N/A" ? "PCS" : primary };
+      }
+      const sp = salesProducts.find((s) => String(s.id) === itemId);
+      if (!sp) return null;
+      const stocks: any[] = Array.isArray(sp.salesProductStocks) ? sp.salesProductStocks : [];
+      let qty = 0;
+      if (stocks.length > 0) {
+        const match = activeStoreId ? stocks.find((s) => s.storeId === activeStoreId) : null;
+        qty = match ? Number(match.onHandQty || 0) : stocks.reduce((s, x) => s + Number(x.onHandQty || 0), 0);
+      } else {
+        qty = Number(sp.currentStock ?? sp.onHandQty ?? 0);
+      }
+      return { qty, uom: "PCS" };
     },
     [rawMaterials, products, salesProducts]
   );
@@ -257,21 +315,41 @@ export const StockJournalFormPage: React.FC = () => {
       {
         key: "itemId",
         header: "Item",
-        width: "240px",
-        render: (row, idx, update) => (
-          <AutocompleteInput
-            inline
-            name={`${sideLabel}.${idx}.itemId`}
-            value={row.itemId}
-            options={getItemOptions(row.itemType)}
-            placeholder="Type to search item..."
-            disabled={isReadOnly}
-            onChange={(val) => {
-              const defs = resolveItemDefaults(row.itemType, val);
-              update({ itemId: val, uom: defs.uom, rate: defs.rate });
-            }}
-          />
-        ),
+        width: "290px",
+        render: (row, idx, update) => {
+          const activeStoreId = sideLabel === "dst" ? toStoreId : fromStoreId;
+          const liveStock = row.itemId ? getLiveStock(row.itemType, row.itemId, activeStoreId) : null;
+          return (
+            <div className="flex items-center justify-between gap-1.5 w-full h-full">
+              <div className="flex-1 min-w-0">
+                <AutocompleteInput
+                  inline
+                  name={`${sideLabel}.${idx}.itemId`}
+                  value={row.itemId}
+                  options={getItemOptions(row.itemType)}
+                  placeholder="Type to search item..."
+                  disabled={isReadOnly}
+                  onChange={(val) => {
+                    const defs = resolveItemDefaults(row.itemType, val);
+                    update({ itemId: val, uom: defs.uom, rate: defs.rate });
+                  }}
+                />
+              </div>
+              {liveStock !== null && (
+                <span
+                  title="Current Live Stock"
+                  className={`shrink-0 px-1.5 py-0.5 rounded text-[10px] font-mono font-bold ${
+                    liveStock.qty > 0
+                      ? "bg-emerald-500/15 text-emerald-400"
+                      : "bg-rose-500/15 text-rose-400"
+                  }`}
+                >
+                  {Number(liveStock.qty.toFixed(3))} {liveStock.uom}
+                </span>
+              )}
+            </div>
+          );
+        },
       },
       {
         key: "quantity",
@@ -294,18 +372,28 @@ export const StockJournalFormPage: React.FC = () => {
       {
         key: "uom",
         header: "UOM",
-        width: "70px",
+        width: "85px",
         align: "center",
-        render: (row, _idx, update) => (
-          <input
-            type="text"
-            disabled={isReadOnly}
-            value={row.uom}
-            onChange={(e) => update({ uom: e.target.value })}
-            placeholder="PCS"
-            className="w-full bg-transparent text-center text-[12px] font-mono text-ink-subtle outline-none border-none p-0 h-full"
-          />
-        ),
+        render: (row, _idx, update) => {
+          const uomStr = row.itemId ? getItemUomString(row.itemType, row.itemId) : (row.uom || "PCS");
+          const opts = getUomOptions(uomStr);
+          const uomChoices = opts.length > 0 ? opts : [row.uom || "PCS"];
+          const currentUom = uomChoices.includes(row.uom) ? row.uom : uomChoices[0];
+          return (
+            <select
+              disabled={isReadOnly || !row.itemId}
+              value={currentUom}
+              onChange={(e) => update({ uom: e.target.value })}
+              className="w-full bg-transparent text-center text-[12px] font-mono text-ink outline-none border-none p-0 h-full cursor-pointer disabled:cursor-default"
+            >
+              {uomChoices.map((u) => (
+                <option key={u} value={u} className="bg-card text-ink">
+                  {u}
+                </option>
+              ))}
+            </select>
+          );
+        },
       },
       {
         key: "rate",
@@ -332,7 +420,9 @@ export const StockJournalFormPage: React.FC = () => {
         align: "right",
         editable: false,
         render: (row) => {
-          const amt = (Number(row.quantity) || 0) * (Number(row.rate) || 0);
+          const primary = row.itemId ? parseBaseUom(getItemUomString(row.itemType, row.itemId)).primary : row.uom;
+          const convQty = convertUomQty(Number(row.quantity) || 0, row.uom, primary !== "N/A" ? primary : row.uom);
+          const amt = convQty * (Number(row.rate) || 0);
           return (
             <span className="font-mono text-[13px] font-semibold text-ink">
               {amt.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
@@ -356,7 +446,7 @@ export const StockJournalFormPage: React.FC = () => {
         ),
       },
     ],
-    [getItemOptions, resolveItemDefaults, storeOptions, isReadOnly]
+    [getItemOptions, resolveItemDefaults, getItemUomString, getLiveStock, toStoreId, fromStoreId, isReadOnly]
   );
 
   const handlePasteFromClipboard = useCallback(
@@ -517,8 +607,15 @@ export const StockJournalFormPage: React.FC = () => {
   }
 
   const calcTotals = (rows: JournalSheetRow[]) => ({
-    qty: rows.reduce((s, r) => s + (Number(r.quantity) || 0), 0),
-    amt: rows.reduce((s, r) => s + (Number(r.quantity) || 0) * (Number(r.rate) || 0), 0),
+    qty: rows.reduce((s, r) => {
+      const primary = r.itemId ? parseBaseUom(getItemUomString(r.itemType, r.itemId)).primary : r.uom;
+      return s + convertUomQty(Number(r.quantity) || 0, r.uom, primary !== "N/A" ? primary : r.uom);
+    }, 0),
+    amt: rows.reduce((s, r) => {
+      const primary = r.itemId ? parseBaseUom(getItemUomString(r.itemType, r.itemId)).primary : r.uom;
+      const convQty = convertUomQty(Number(r.quantity) || 0, r.uom, primary !== "N/A" ? primary : r.uom);
+      return s + convQty * (Number(r.rate) || 0);
+    }, 0),
   });
   const srcTot = calcTotals(sourceRows);
   const dstTot = calcTotals(destRows);

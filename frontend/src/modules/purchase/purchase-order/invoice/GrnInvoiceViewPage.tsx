@@ -773,7 +773,7 @@ const GrnInvoiceViewPage: React.FC = () => {
                                     <div className="flex-1 px-4 py-3 flex flex-col justify-between">
                                         <div className="font-bold">Receiver's Signature :</div>
                                         <div className="text-right font-bold mt-8">
-                                            For {company?.legalName || company?.companyName || "Company"}
+                                            Authorised Signatory
                                         </div>
                                     </div>
                                 </div>
