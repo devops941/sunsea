@@ -539,12 +539,49 @@ class AccountsService {
       openingBalanceForDisplay = computedOpening;
     }
 
+    // If startDate is specified, roll forward all transactions strictly before startDate
+    // so that custom date ranges show the exact brought-forward opening & closing balance.
+    let priorNetBeforeStart = 0;
+    let hasPriorNonOpeningVouchers = false;
+    if (options.startDate) {
+      const startCutoff = new Date(options.startDate);
+      startCutoff.setHours(0, 0, 0, 0);
+      const priorItems = await prisma.journalItem.findMany({
+        where: {
+          OR: [{ debitLedgerId: id }, { creditLedgerId: id }],
+          voucher: { date: { lt: startCutoff } },
+        },
+        include: {
+          voucher: { select: { type: true, refDocType: true } },
+        },
+      });
+      for (const item of priorItems) {
+        if (isBankLedger && item.voucher?.refDocType === "LEDGER_OPENING_BALANCE") continue;
+        hasPriorNonOpeningVouchers = true;
+        let isDebit = item.debitLedgerId === id;
+        if (item.voucher?.type === VoucherType.SALES_RETURN && ledger.customerId) {
+          isDebit = false;
+        } else if (item.voucher?.type === VoucherType.PURCHASE_RETURN && ledger.supplierId) {
+          isDebit = true;
+        }
+        const rawDebit = Number(item.debitAmount);
+        const rawCredit = Number(item.creditAmount);
+        const amt = rawDebit > 0 ? rawDebit : rawCredit > 0 ? rawCredit : 0;
+        priorNetBeforeStart += isDebit ? amt : -amt;
+      }
+    }
+
     // For bank ledgers the opening JV is excluded from itemsForStatement so we
-    // start from the computed opening. For customer/supplier ledgers the opening
-    // JV IS included as a regular row — starting from openingBalanceForDisplay
-    // would double-count it (e.g. opening 5,000 + JV credit 5,000 = 10,000).
-    // Mirror the same logic used in getMultiLedgerStatement.
-    let runningBalance = isBankLedger ? openingBalanceForDisplay : 0;
+    // start from the computed opening + prior transactions. For customer/supplier
+    // ledgers, if there are transactions before startDate, start from priorNetBeforeStart
+    // (and reflect it in openingBalanceForDisplay); otherwise the opening JV inside the
+    // period is included as a regular row starting from 0.
+    if (isBankLedger) {
+      openingBalanceForDisplay += priorNetBeforeStart;
+    } else if (hasPriorNonOpeningVouchers) {
+      openingBalanceForDisplay = priorNetBeforeStart;
+    }
+    let runningBalance = isBankLedger ? openingBalanceForDisplay : priorNetBeforeStart;
     const entries: any[] = [];
 
     const getParticularsLabel = (item: any, isDebit: boolean): string => {
@@ -674,10 +711,23 @@ class AccountsService {
     const grnInvoiceIds = entries
       .filter((e) => e.refDocType === "GRN_INVOICE" && e.refDocId)
       .map((e) => String(e.refDocId));
+    const salesReturnIds = entries
+      .filter((e) => e.refDocType === "SALES_RETURN" && e.refDocId)
+      .map((e) => String(e.refDocId));
+    const purchaseReturnIds = entries
+      .filter((e) => e.refDocType === "PURCHASE_RETURN" && e.refDocId)
+      .map((e) => String(e.refDocId));
 
-    if (salesInvoiceIds.length === 0 && grnInvoiceIds.length === 0) return entries;
+    if (
+      salesInvoiceIds.length === 0 &&
+      grnInvoiceIds.length === 0 &&
+      salesReturnIds.length === 0 &&
+      purchaseReturnIds.length === 0
+    ) {
+      return entries;
+    }
 
-    const [salesInvoices, grnInvoices] = await Promise.all([
+    const [salesInvoices, grnInvoices, salesReturns, purchaseReturns] = await Promise.all([
       salesInvoiceIds.length
         ? prisma.salesInvoice.findMany({
             where: { id: { in: salesInvoiceIds } },
@@ -705,12 +755,49 @@ class AccountsService {
             where: { id: { in: grnInvoiceIds } },
             select: {
               id: true,
+              transport: true,
+              remarks: true,
               items: {
                 select: {
                   description: true,
                   uom: true,
                   quantity: true,
                   unitPrice: true,
+                },
+              },
+            },
+          })
+        : Promise.resolve([]),
+      salesReturnIds.length
+        ? prisma.salesReturn.findMany({
+            where: { id: { in: salesReturnIds } },
+            select: {
+              id: true,
+              transport: true,
+              billSundry: true,
+              items: {
+                select: {
+                  uom: true,
+                  quantity: true,
+                  unitPrice: true,
+                  lineTotal: true,
+                  product: { select: { productName: true, productCode: true } },
+                },
+              },
+            },
+          })
+        : Promise.resolve([]),
+      purchaseReturnIds.length
+        ? prisma.purchaseReturn.findMany({
+            where: { id: { in: purchaseReturnIds } },
+            select: {
+              id: true,
+              items: {
+                select: {
+                  quantity: true,
+                  unitPrice: true,
+                  lineTotal: true,
+                  rawMaterial: { select: { materialName: true, baseUom: true } },
                 },
               },
             },
@@ -800,19 +887,60 @@ class AccountsService {
       ])
     );
     const giMap = new Map(
-      grnInvoices.map((gi: any) => [
-        gi.id,
+      grnInvoices.map((gi: any) => {
+        let parsedSundry: any[] = [];
+        if (gi.remarks) {
+          try {
+            const parsed = JSON.parse(gi.remarks);
+            if (Array.isArray(parsed?.__billSundry__)) parsedSundry = parsed.__billSundry__;
+          } catch {
+            // plain text remarks
+          }
+        }
+        return [
+          gi.id,
+          {
+            items: gi.items.map((it: any) => ({
+              description: it.description || "",
+              uom: it.uom || null,
+              quantity: Number(it.quantity),
+              unitPrice: Number(it.unitPrice),
+              amount: Number(it.quantity) * Number(it.unitPrice),
+            })),
+            transport: transportLabel(gi.transport),
+            numberOfBundle: null as number | null,
+            billSundry: normaliseSundry(parsedSundry),
+          },
+        ];
+      })
+    );
+    const srMap = new Map(
+      salesReturns.map((sr: any) => [
+        sr.id,
         {
-          items: gi.items.map((it: any) => ({
-            description: it.description || "",
+          items: sr.items.map((it: any) => ({
+            description: it.product?.productName || it.product?.productCode || "",
             uom: it.uom || null,
             quantity: Number(it.quantity),
             unitPrice: Number(it.unitPrice),
-            amount: Number(it.quantity) * Number(it.unitPrice),
+            amount: Number(it.lineTotal),
           })),
-          transport: null as string | null,
-          numberOfBundle: null as number | null,
-          billSundry: [] as Array<{ label: string; amount: number; rate: number | null }>,
+          transport: transportLabel(sr.transport),
+          billSundry: normaliseSundry(sr.billSundry),
+        },
+      ])
+    );
+    const prMap = new Map(
+      purchaseReturns.map((pr: any) => [
+        pr.id,
+        {
+          items: pr.items.map((it: any) => ({
+            description: it.rawMaterial?.materialName || "",
+            uom: it.rawMaterial?.baseUom || null,
+            quantity: Number(it.quantity),
+            unitPrice: Number(it.unitPrice),
+            amount: Number(it.lineTotal),
+          })),
         },
       ])
     );
@@ -828,6 +956,20 @@ class AccountsService {
       }
       if (e.refDocType === "GRN_INVOICE" && e.refDocId) {
         const rec = giMap.get(String(e.refDocId));
+        return rec ? { ...e, items: rec.items, meta: {
+          transport: rec.transport,
+          billSundry: rec.billSundry,
+        }} : e;
+      }
+      if (e.refDocType === "SALES_RETURN" && e.refDocId) {
+        const rec = srMap.get(String(e.refDocId));
+        return rec ? { ...e, items: rec.items, meta: {
+          transport: rec.transport,
+          billSundry: rec.billSundry,
+        }} : e;
+      }
+      if (e.refDocType === "PURCHASE_RETURN" && e.refDocId) {
+        const rec = prMap.get(String(e.refDocId));
         return rec ? { ...e, items: rec.items } : e;
       }
       return e;

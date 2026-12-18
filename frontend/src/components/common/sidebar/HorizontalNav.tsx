@@ -1006,12 +1006,12 @@ const HorizontalNav = () => {
             const hasChildren = !!menu.children && menu.children.length > 0;
             const isOpen = activeMenuId === menu.title;
 
-            const navItemClass = `cursor-pointer px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-all duration-200 outline-none !outline-none focus:outline-none focus-visible:outline-none focus:ring-0 focus-visible:ring-0 !shadow-none focus:bg-slate-100 dark:focus:bg-white/15 select-none ${
+            const navItemClass = `cursor-pointer px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-all duration-200 outline-none !outline-none focus:outline-none focus-visible:outline-none focus:ring-0 focus-visible:ring-0 !shadow-none select-none ${
               menuActive
-                ? "bg-teal-600 text-white font-bold shadow-xs"
+                ? "bg-teal-600 focus:bg-teal-600 text-white font-bold shadow-xs"
                 : isOpen
-                  ? "bg-slate-100 text-teal-700 dark:bg-white/15 dark:text-white font-bold"
-                  : "bg-transparent text-slate-700 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-200 dark:hover:text-white dark:hover:bg-white/10 font-bold"
+                  ? "bg-slate-100 focus:bg-slate-100 text-teal-700 dark:bg-white/15 dark:focus:bg-white/15 dark:text-white font-bold"
+                  : "bg-transparent text-slate-700 hover:text-slate-900 hover:bg-slate-100 focus:bg-slate-100 dark:text-slate-200 dark:hover:text-white dark:hover:bg-white/10 dark:focus:bg-white/15 font-bold"
             }`;
 
             const getShortcutLabel = (title: string) => {

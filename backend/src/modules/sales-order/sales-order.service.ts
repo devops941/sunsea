@@ -456,6 +456,7 @@ class SalesOrderService {
         }
 
         const updateData: Prisma.SalesOrderUncheckedUpdateInput = {};
+        if (data.orderDate     !== undefined && data.orderDate) updateData.orderDate = new Date(data.orderDate);
         if (data.mobile        !== undefined) updateData.mobile         = data.mobile;
         // @ts-ignore
         if ((data as any).salesPersonName !== undefined) updateData.salesPersonName = (data as any).salesPersonName;

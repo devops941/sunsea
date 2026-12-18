@@ -47,6 +47,7 @@ interface ReturnLineItem {
   reason?: string;
   components: ReturnComponent[];
   amount: number;
+  isComponentProduct?: boolean;
 }
 
 const emptyReturnLine = (): ReturnLineItem => ({
@@ -227,7 +228,85 @@ export const SalesReturnCreatePage: React.FC = () => {
           }
 
           if (ret.items && ret.items.length > 0) {
-            const loadedLines: ReturnLineItem[] = ret.items.map((item: any) => {
+            const loadedLines: ReturnLineItem[] = [];
+            const processedItemKeys = new Set<string>();
+            const getItemKey = (it: any, idx: number) => String(it.id ?? `${it.productId}_${idx}`);
+            const indexedItems = ret.items.map((it: any, idx: number) => ({ it, key: getItemKey(it, idx) }));
+
+            // First, try to group component items back into their parent SalesProduct
+            // so Edit mode shows the same SalesProduct row + expandable component checklist as Create mode.
+            (spList || []).forEach((sp: any) => {
+              const spComps: any[] = sp?.components || [];
+              if (spComps.length === 0) return;
+
+              const matching = indexedItems.filter(
+                ({ it, key }) =>
+                  !processedItemKeys.has(key) &&
+                  spComps.some((c: any) => Number(c.componentProductId) === Number(it.productId))
+              );
+              if (matching.length === 0) return;
+
+              matching.forEach(({ key }) => processedItemKeys.add(key));
+
+              const firstIt = matching[0].it;
+              const firstComp = spComps.find(
+                (c: any) => Number(c.componentProductId) === Number(firstIt.productId)
+              );
+              const perUnit = Number(firstComp?.quantity || 1);
+              const qty = perUnit > 0 ? Math.round((Number(firstIt.quantity || 0) / perUnit) * 1000) / 1000 : Number(firstIt.quantity || 0);
+
+              const totalPrice = matching.reduce(
+                (sum: number, { it }: any) => sum + Number(it.unitPrice || 0) * Number(it.quantity || 0),
+                0
+              );
+              const unitPrice = qty > 0 ? Math.round((totalPrice / qty) * 100) / 100 : 0;
+              const totalWeight = Math.round(
+                matching.reduce((sum: number, { it }: any) => sum + Number(it.weight || 0), 0) * 1000
+              ) / 1000;
+
+              let uomCode = String(firstIt.uom || "kg").toLowerCase();
+              if (uomCode === "ton" || uomCode === "tonne" || uomCode === "tons") uomCode = "t";
+
+              const mappedComps: ReturnComponent[] = spComps.map((comp: any) => {
+                const prod =
+                  comp.componentProduct ||
+                  pList?.find((p: any) => Number(p.id) === Number(comp.componentProductId));
+                const rawWeight = Number(prod?.weightPerPiece || 0);
+                const wUom = String(prod?.weightUom || "kg").toLowerCase().trim();
+                const weightInKg = wUom === "g" ? rawWeight / 1000 : rawWeight;
+                const isIncluded = matching.some(
+                  ({ it }: any) => Number(it.productId) === Number(comp.componentProductId)
+                );
+                return {
+                  componentProductId: Number(comp.componentProductId),
+                  productName: prod?.productName || `Product #${comp.componentProductId}`,
+                  perUnit: Number(comp.quantity || 1),
+                  included: isIncluded,
+                  weightPerPiece: weightInKg,
+                };
+              });
+
+              loadedLines.push({
+                id: crypto.randomUUID(),
+                productId: String(sp.id),
+                productName: sp.salesProductName || sp.salesProductCode || `Sales Product #${sp.id}`,
+                productCode: sp.salesProductCode || "",
+                productGroup: "Sales Group",
+                quantity: qty,
+                weight: totalWeight,
+                uom: uomCode,
+                baseUoms: "kg, g, t",
+                unitPrice,
+                taxRate: Number(firstIt.taxRate ?? sp.gstRate ?? 0),
+                reason: firstIt.reason || "Sales Return",
+                components: mappedComps,
+                amount: Math.round(qty * unitPrice * 100) / 100,
+              });
+            });
+
+            // Fallback for any standalone/unmatched component items
+            indexedItems.forEach(({ it: item, key }) => {
+              if (processedItemKeys.has(key)) return;
               let uomCode = String(item.uom || "kg").toLowerCase();
               if (uomCode === "ton" || uomCode === "tonne" || uomCode === "tons") uomCode = "t";
 
@@ -237,7 +316,7 @@ export const SalesReturnCreatePage: React.FC = () => {
               const q = Number(item.quantity || 0);
               const up = Number(item.unitPrice || 0);
 
-              return {
+              loadedLines.push({
                 id: crypto.randomUUID(),
                 productId: String(item.productId),
                 productName: item.product?.productName || prodObj?.productName || `Product #${item.productId}`,
@@ -252,8 +331,10 @@ export const SalesReturnCreatePage: React.FC = () => {
                 reason: item.reason || "Sales Return",
                 components: [],
                 amount: q * up,
-              };
+                isComponentProduct: true,
+              });
             });
+
             setLines(loadedLines);
           }
         }
@@ -449,11 +530,11 @@ export const SalesReturnCreatePage: React.FC = () => {
     }
     if (lines.length === 0) {
       setLines([emptyReturnLine()]);
-    } else {
+    } else if (!isEditMode) {
       const gradeName = getGradeName();
       setLines((prev) =>
         prev.map((l) => {
-          if (!l.productId) return l;
+          if (!l.productId || l.isComponentProduct) return l;
           const found = availableSalesProducts.find((p) => String(p.productId) === l.productId);
           if (found && l.components.length > 0) {
             const { weight, unitPrice } = recalcWeightAndPrice(l.components, l.quantity, gradeName);
@@ -579,7 +660,10 @@ export const SalesReturnCreatePage: React.FC = () => {
         header: "Product",
         width: "1fr",
         render: (row: ReturnLineItem, index: number) => {
-          if (isEditMode && row.productName && !availableSalesProducts.some((p) => String(p.productId) === row.productId)) {
+          if (
+            row.isComponentProduct ||
+            (isEditMode && row.productName && !availableSalesProducts.some((p) => String(p.productId) === row.productId))
+          ) {
             return (
               <div tabIndex={0} className="flex items-center w-full px-2 text-[13px] text-ink font-medium">
                 {row.productName}

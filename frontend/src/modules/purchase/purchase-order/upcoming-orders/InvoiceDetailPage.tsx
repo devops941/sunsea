@@ -52,6 +52,22 @@ interface GRNItem {
     netAmount: number;
 }
 
+const extractPhoneText = (val: any): string => {
+    if (!val) return "";
+    if (typeof val === "string" || typeof val === "number") return String(val);
+    if (Array.isArray(val)) {
+        const first = val[0];
+        if (!first) return "";
+        if (typeof first === "string" || typeof first === "number") return String(first);
+        if (typeof first === "object") return String(first.number || first.phone || first.value || "");
+        return "";
+    }
+    if (typeof val === "object") {
+        return String(val.number || val.phone || val.value || "");
+    }
+    return "";
+};
+
 const emptyItem = (): GRNItem => ({
     productId: "",
     description: "",
@@ -446,7 +462,7 @@ const InvoiceDetailPage: React.FC = () => {
                     shippingPincode: po.shippingPincode || "",
                     gstNumber: fullSupplier?.gstin || "",
                     contactName: fullSupplier?.contactPerson || "",
-                    mobileNumber: Array.isArray(fullSupplier?.mobile) && fullSupplier.mobile.length > 0 ? fullSupplier.mobile[0].number : (typeof fullSupplier?.mobile === "string" ? fullSupplier.mobile : ""),
+                    mobileNumber: extractPhoneText(fullSupplier?.mobile || (fullSupplier as any)?.phone),
                     email: fullSupplier?.email || "",
                     supplierAddress: [fullSupplier?.billingAddressLine1, fullSupplier?.billingCity, fullSupplier?.billingState].filter(Boolean).join(", "),
                 }));
@@ -515,7 +531,7 @@ const InvoiceDetailPage: React.FC = () => {
                 ...prev,
                 gstNumber: (sup as any).gstin || "",
                 contactName: (sup as any).contactPerson || "",
-                mobileNumber: Array.isArray((sup as any)?.mobile) && (sup as any).mobile.length > 0 ? (sup as any).mobile[0].number : (typeof (sup as any)?.mobile === "string" ? (sup as any).mobile : ""),
+                mobileNumber: extractPhoneText((sup as any)?.mobile || (sup as any)?.phone),
                 email: (sup as any).email || "",
                 supplierAddress: [(sup as any).billingAddressLine1, (sup as any).billingCity, (sup as any).billingState].filter(Boolean).join(", "),
                 billingAddressLine1: (sup as any).billingAddressLine1 || "",
@@ -1780,8 +1796,8 @@ const InvoiceDetailPage: React.FC = () => {
                         {selectedSupplier?.gstin && (
                             <div className="mt-1.5 text-[13px]">GSTIN / UIN : {selectedSupplier.gstin}</div>
                         )}
-                        {((selectedSupplier as any)?.phone || selectedSupplier?.mobile) && (
-                            <div className="mt-1 font-semibold text-[13px]">Phone: {(selectedSupplier as any)?.phone || (Array.isArray(selectedSupplier?.mobile) ? selectedSupplier?.mobile[0]?.number : selectedSupplier?.mobile)}</div>
+                        {extractPhoneText((selectedSupplier as any)?.phone || selectedSupplier?.mobile) && (
+                            <div className="mt-1 font-semibold text-[13px]">Phone: {extractPhoneText((selectedSupplier as any)?.phone || selectedSupplier?.mobile)}</div>
                         )}
                     </div>
                     <div className="flex-1 px-4 py-3">

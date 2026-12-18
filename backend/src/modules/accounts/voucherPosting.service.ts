@@ -756,7 +756,11 @@ class VoucherPostingService {
     const existing = await db.voucher.findFirst({
       where: { refDocType: "SALES_RETURN", refDocId: salesReturn.id },
     });
-    if (existing) return existing;
+    // Always rebuild the voucher so editing a Sales Return updates the customer ledger
+    // with the new grandTotal, returnDate, and customer.
+    if (existing) {
+      await db.voucher.delete({ where: { id: existing.id } });
+    }
 
     const grandTotal = new Prisma.Decimal(salesReturn.grandTotal);
     const voucherNo = `SRT-${salesReturn.returnNo}`;
@@ -889,7 +893,11 @@ class VoucherPostingService {
     const existing = await db.voucher.findFirst({
       where: { refDocType: "PURCHASE_RETURN", refDocId: purchaseReturn.id },
     });
-    if (existing) return existing;
+    // Always rebuild the voucher so editing a Purchase Return updates the supplier ledger
+    // with the new grandTotal, returnDate, and supplier.
+    if (existing) {
+      await db.voucher.delete({ where: { id: existing.id } });
+    }
 
     const grandTotal = new Prisma.Decimal(purchaseReturn.grandTotal);
     const voucherNo = `PRT-${purchaseReturn.returnNo}`;
@@ -1225,11 +1233,11 @@ class VoucherPostingService {
         }),
         prisma.voucher.findMany({
           where: { refDocType: "PURCHASE_RETURN" },
-          select: { refDocId: true },
+          select: { refDocId: true, items: { select: { debitAmount: true } } },
         }),
         prisma.voucher.findMany({
           where: { refDocType: "SALES_RETURN" },
-          select: { refDocId: true },
+          select: { refDocId: true, items: { select: { debitAmount: true } } },
         }),
         prisma.voucher.findMany({
           where: { refDocType: "PETTY_CASH" },
@@ -1237,16 +1245,26 @@ class VoucherPostingService {
         }),
         prisma.grnInvoice.findMany({ select: { id: true } }),
         prisma.salesInvoice.findMany({ select: { id: true } }),
-        prisma.purchaseReturn.findMany({ select: { id: true } }),
-        prisma.salesReturn.findMany({ select: { id: true } }),
+        prisma.purchaseReturn.findMany({ select: { id: true, grandTotal: true } }),
+        prisma.salesReturn.findMany({ select: { id: true, grandTotal: true } }),
         prisma.pettyCashEntry.findMany({ select: { id: true, entryNo: true } }),
         prisma.expense.findMany({ select: { id: true } }),
       ]));
 
       const postedGrnIds = new Set(postedGrnVouchers.map((v) => v.refDocId).filter(Boolean));
       const postedSalesIds = new Set(postedSalesVouchers.map((v) => v.refDocId).filter(Boolean));
-      const postedPRIds = new Set(postedPurchaseReturnVouchers.map((v) => v.refDocId).filter(Boolean));
-      const postedSRIds = new Set(postedSalesReturnVouchers.map((v) => v.refDocId).filter(Boolean));
+      const postedPRAmountById = new Map<string, number>();
+      for (const v of postedPurchaseReturnVouchers) {
+        if (!v.refDocId) continue;
+        const amt = (v.items || []).reduce((s, it) => s + Number(it.debitAmount || 0), 0);
+        postedPRAmountById.set(v.refDocId, amt);
+      }
+      const postedSRAmountById = new Map<string, number>();
+      for (const v of postedSalesReturnVouchers) {
+        if (!v.refDocId) continue;
+        const amt = (v.items || []).reduce((s, it) => s + Number(it.debitAmount || 0), 0);
+        postedSRAmountById.set(v.refDocId, amt);
+      }
 
       // Also recover any EXPENSE row whose voucher failed to post at creation.
       const postedExpenseVouchers = await prisma.voucher.findMany({
@@ -1258,8 +1276,18 @@ class VoucherPostingService {
 
       const unpostedGrnIds = allGrnIds.filter((g) => !postedGrnIds.has(g.id)).map((g) => g.id);
       const unpostedSalesIds = allSalesIds.filter((s) => !postedSalesIds.has(s.id)).map((s) => s.id);
-      const unpostedPRIds = allPurchaseReturnIds.filter((p) => !postedPRIds.has(p.id)).map((p) => p.id);
-      const unpostedSRIds = allSalesReturnIds.filter((s) => !postedSRIds.has(s.id)).map((s) => s.id);
+      const unpostedPRIds = allPurchaseReturnIds
+        .filter((p) => {
+          const postedAmt = postedPRAmountById.get(p.id);
+          return postedAmt === undefined || Math.abs(postedAmt - Number(p.grandTotal || 0)) > 0.01;
+        })
+        .map((p) => p.id);
+      const unpostedSRIds = allSalesReturnIds
+        .filter((s) => {
+          const postedAmt = postedSRAmountById.get(s.id);
+          return postedAmt === undefined || Math.abs(postedAmt - Number(s.grandTotal || 0)) > 0.01;
+        })
+        .map((s) => s.id);
 
       const batchSize = 10;
       for (let i = 0; i < unpostedGrnIds.length; i += batchSize) {

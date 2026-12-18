@@ -24,6 +24,7 @@ import { getUomMultiplier } from "../utils/uomUtils";
 import { useSuppliers } from "../../../../hooks/useSuppliers";
 import { useUOMs } from "../../../../hooks/useUOMs";
 import { rawMaterialService } from "../../../../services/rawMaterialService";
+import { rawMaterialStockService } from "../../../../services/rawMaterialStockService";
 import type { RawMaterial } from "../../../../features/raw-materials/types";
 import { usePurchaseOrders } from "../../../../hooks/usePurchaseOrder";
 import { purchaseOrderService } from "../../../../services/purchaseOrderService";
@@ -163,6 +164,8 @@ const PurchaseOrderForm: React.FC = () => {
   const [formData, setFormData] = useState<PurchaseOrderFormData>(initialFormData);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [rawMaterials, setRawMaterials] = useState<RawMaterial[]>([]);
+  const [rmStockMap, setRmStockMap] = useState<Map<string, number>>(new Map());
+  const [rmAvgCostMap, setRmAvgCostMap] = useState<Map<string, number>>(new Map());
   const { data: company } = useSelector((state: any) => state.company);
   const { data: stores } = useAppSelector(state => state.stores);
   const { activeUOMs, loadActiveUOMs } = useUOMs();
@@ -186,6 +189,7 @@ const PurchaseOrderForm: React.FC = () => {
   const showPrintModalRef = useRef(false);
   const printModalDialogRef = useRef<HTMLDivElement>(null);
   const f2SavedRef = useRef(false);
+  const [savedPoId, setSavedPoId] = useState<string | null>(null);
   const lastF2AtRef = useRef(0);
   const savedPoIdRef = useRef<string | null>(null);
   const lastFocusedRef = useRef<HTMLElement | null>(null);
@@ -289,25 +293,26 @@ const PurchaseOrderForm: React.FC = () => {
   }, [loading, focusFirstField]);
 
   const handleCreateInvoiceNavigate = useCallback(() => {
-    if (!id) {
+    const effectivePoId = id || savedPoIdRef.current;
+    if (!effectivePoId) {
       toast.error("Please save the purchase order first before creating an invoice.");
       return;
     }
     if (formData.hasGrnInvoice || (formData.grnInvoicesCount && formData.grnInvoicesCount > 0)) {
-      grnInvoiceService.fetchAll({ poId: id })
+      grnInvoiceService.fetchAll({ poId: effectivePoId })
         .then((res: any) => {
           const invoices = Array.isArray(res) ? res : (res?.data || res?.invoices || []);
           if (invoices && invoices.length > 0) {
             navigate(`/invoice/edit/${invoices[0].id}`);
           } else {
-            navigate("/invoice/create", { state: { preselectedPoId: String(id) } });
+            navigate("/invoice/create", { state: { preselectedPoId: String(effectivePoId) } });
           }
         })
         .catch(() => {
-          navigate("/invoice/create", { state: { preselectedPoId: String(id) } });
+          navigate("/invoice/create", { state: { preselectedPoId: String(effectivePoId) } });
         });
     } else {
-      navigate("/invoice/create", { state: { preselectedPoId: String(id) } });
+      navigate("/invoice/create", { state: { preselectedPoId: String(effectivePoId) } });
     }
   }, [id, formData.hasGrnInvoice, formData.grnInvoicesCount, navigate]);
 
@@ -451,6 +456,29 @@ const PurchaseOrderForm: React.FC = () => {
     }
   }, []);
 
+  const refreshRmStock = useCallback(async () => {
+    try {
+      const res = await rawMaterialStockService.fetchAll({
+        ...(formData.storeId ? { storeId: formData.storeId } : {}),
+        limit: 1000,
+      });
+      const rows = Array.isArray(res?.data) ? res.data : Array.isArray(res) ? (res as any) : [];
+      const map = new Map<string, number>();
+      const costMap = new Map<string, number>();
+      for (const s of rows) {
+        const key = String(s.rawMaterialId || "");
+        if (!key) continue;
+        map.set(key, (map.get(key) || 0) + Number(s.onHandQty || 0));
+        const cost = Number(s.avgCost || 0);
+        if (cost > 0 && !costMap.has(key)) costMap.set(key, cost);
+      }
+      setRmStockMap(map);
+      setRmAvgCostMap(costMap);
+    } catch {
+      // Silently ignore stock fetch failures
+    }
+  }, [formData.storeId]);
+
   const refreshStores = useCallback(() => {
     dispatch(fetchStores({ storeCategory: "RAW_MATERIAL" }));
   }, [dispatch]);
@@ -469,8 +497,14 @@ const PurchaseOrderForm: React.FC = () => {
   // Real-time socket listeners
   useSocketSync("supplier", undefined, refreshSuppliers);
   useSocketSync("rawMaterial", undefined, refreshRawMaterials);
+  useSocketSync("rawMaterialStock", undefined, refreshRmStock);
+  useSocketSync("inventory", undefined, refreshRmStock);
   useSocketSync("store", undefined, refreshStores);
   useSocketSync("purchaseOrder", undefined, fetchNextCode);
+
+  useEffect(() => {
+    refreshRmStock();
+  }, [refreshRmStock]);
 
   useEffect(() => {
     refreshSuppliers();
@@ -830,11 +864,12 @@ const PurchaseOrderForm: React.FC = () => {
           (!validToDate || validToDate >= dateToCheck);
       });
 
+      const rawRate = rawMaterial?.rate ?? (rawMaterial as any)?.unitPrice;
+      const numericRawRate = rawRate !== undefined && rawRate !== null && rawRate !== "" ? Number(rawRate) : 0;
+      const fallbackAvgCost = rmAvgCostMap.get(String(productId)) || 0;
       parsedUnitPrice = activePriceObj
-        ? (typeof activePriceObj.price === "string" ? parseFloat(activePriceObj.price) : Number(activePriceObj.price))
-        : (rawMaterial?.rate
-          ? (typeof rawMaterial.rate === "string" ? parseFloat(rawMaterial.rate) : Number(rawMaterial.rate))
-          : 0);
+        ? Number(activePriceObj.price ?? (activePriceObj as any).unitPrice ?? 0)
+        : (numericRawRate > 0 ? numericRawRate : fallbackAvgCost);
 
       const defaultTaxRate = 0;
 
@@ -940,6 +975,8 @@ const PurchaseOrderForm: React.FC = () => {
 
   const handleClear = () => {
     f2SavedRef.current = false;
+    savedPoIdRef.current = null;
+    setSavedPoId(null);
     savedPoIdRef.current = null;
     if (isEdit) {
       // In edit mode, reload the saved PO data
@@ -1057,8 +1094,12 @@ const PurchaseOrderForm: React.FC = () => {
         toast.success("Purchase Order updated successfully!");
       } else {
         const created: any = await addPurchaseOrder(payload);
+        const createdId = created?.id ?? created?.data?.id;
         if (options?.preserveForm) {
-          if (created?.id != null) savedPoIdRef.current = String(created.id);
+          if (createdId != null) {
+            savedPoIdRef.current = String(createdId);
+            setSavedPoId(String(createdId));
+          }
           if (created?.poNumber) {
             setFormData((prev) => ({ ...prev, poNumber: created.poNumber }));
           }
@@ -1373,26 +1414,46 @@ const PurchaseOrderForm: React.FC = () => {
           ...o,
           disabled: selectedInOther.has(o.value),
         }));
+        const rm = item.productId
+          ? rawMaterials.find((r) => String(r.rawMaterialId) === String(item.productId))
+          : undefined;
+        const liveStockQty = item.productId
+          ? (rmStockMap.get(String(item.productId)) ?? Number(rm?.onHandQty ?? 0))
+          : 0;
+        const stockUom = String(rm?.baseUom || item.uom || "").split(",")[0]?.trim() || "";
         return (
-          <div style={{ display: "contents" }} data-enter-opens-autocomplete="true">
-            <AutocompleteInput
-              inline
-              openOnFocus
-              name={`items[${index}].productId`}
-              value={item.productId ? String(item.productId) : ""}
-              options={opts}
-              placeholder="Type to search..."
-              error={errors[`items.${index}.productId`]}
-              onChange={(val) => {
-                handleItemProductChange(index, val);
-                setTimeout(() => {
-                  const qtyCell = document.querySelector(`[data-r="${index}"][data-c="1"]`) as HTMLElement | null;
-                  const qtyInput = qtyCell?.querySelector("input") as HTMLInputElement | null;
-                  if (qtyInput) { qtyInput.focus(); qtyInput.select(); }
-                }, 50);
-              }}
-              disabled={isLocked}
-            />
+          <div className="flex items-center justify-between w-full gap-2 min-w-0">
+            <div className="flex-1 min-w-0" data-enter-opens-autocomplete="true">
+              <AutocompleteInput
+                inline
+                openOnFocus
+                name={`items[${index}].productId`}
+                value={item.productId ? String(item.productId) : ""}
+                options={opts}
+                placeholder="Type to search..."
+                error={errors[`items.${index}.productId`]}
+                onChange={(val) => {
+                  handleItemProductChange(index, val);
+                  setTimeout(() => {
+                    const qtyCell = document.querySelector(`[data-r="${index}"][data-c="1"]`) as HTMLElement | null;
+                    const qtyInput = qtyCell?.querySelector("input") as HTMLInputElement | null;
+                    if (qtyInput) { qtyInput.focus(); qtyInput.select(); }
+                  }, 50);
+                }}
+                disabled={isLocked}
+              />
+            </div>
+            {item.productId && (
+              <span
+                className={`shrink-0 text-[11px] font-semibold pr-2 whitespace-nowrap ${
+                  liveStockQty > 0 ? "text-emerald-400" : "text-rose-400"
+                }`}
+                title={formData.storeId ? "Live stock in selected store" : "Live stock"}
+              >
+                {Number.isInteger(liveStockQty) ? liveStockQty : liveStockQty.toFixed(2)}
+                {stockUom ? ` ${stockUom}` : ""}
+              </span>
+            )}
           </div>
         );
       },
@@ -1502,7 +1563,7 @@ const PurchaseOrderForm: React.FC = () => {
         );
       },
     },
-  ], [formData.items, productOptions, rawMaterials, errors, isLocked, handleItemChange, handleItemProductChange, isInterState]);
+  ], [formData.items, formData.storeId, productOptions, rawMaterials, rmStockMap, errors, isLocked, handleItemChange, handleItemProductChange, isInterState]);
 
   return (
     <div data-escape-guarded="true" className="w-full lg:w-3/4">
@@ -1618,7 +1679,7 @@ const PurchaseOrderForm: React.FC = () => {
           {/* Footer Buttons */}
           <div className="flex justify-between items-center px-5 py-4 border-t border-line-soft">
             <div className="flex items-center gap-2">
-              {id && (
+              {(id || savedPoId) && (
                 <CustomButton
                   variant="secondary"
                   text={(formData.hasGrnInvoice || (formData.grnInvoicesCount && formData.grnInvoicesCount > 0)) ? "Edit Invoice (F6)" : "Create Invoice (F6)"}
@@ -1638,8 +1699,8 @@ const PurchaseOrderForm: React.FC = () => {
               {!isLocked && (
                 <>
                   <CustomButton text="Clear" variant="danger" onClick={handleClear} disabled={isSubmitting || isSubmittingForApproval} />
-                  <CustomButton variant="secondary" text={isSubmitting ? "Saving..." : "Save as Draft"} icon={isSubmitting ? undefined : FaSave} onClick={(e: any) => handleSubmit(e, "DRAFT")} type="button" disabled={isSubmitting || isSubmittingForApproval} />
-                  <CustomButton text={isSubmittingForApproval ? "Saving..." : "Save Order"} icon={isSubmittingForApproval ? undefined : FaPaperPlane} onClick={(e: any) => handleSubmit(e, "APPROVED")} type="button" disabled={isSubmitting || isSubmittingForApproval} />
+                  <CustomButton variant="secondary" text={isSubmitting ? "Saving..." : "Save as Draft"} icon={isSubmitting ? undefined : FaSave} onClick={(e: any) => handleSubmit(e, "DRAFT", { preserveForm: true })} type="button" disabled={isSubmitting || isSubmittingForApproval} />
+                  <CustomButton text={isSubmittingForApproval ? "Saving..." : "Save Order"} icon={isSubmittingForApproval ? undefined : FaPaperPlane} onClick={(e: any) => handleSubmit(e, "APPROVED", { preserveForm: true })} type="button" disabled={isSubmitting || isSubmittingForApproval} />
                 </>
               )}
             </div>

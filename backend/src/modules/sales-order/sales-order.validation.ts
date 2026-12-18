@@ -188,7 +188,7 @@ export const createSalesOrderSchema = z.object({
  */
 export const updateSalesOrderSchema = z.object({
     body: salesOrderBodyShape          // ← raw shape, no superRefine
-        .omit({ orderNo: true, orderDate: true, customerId: true })
+        .omit({ orderNo: true, customerId: true })
         .partial()
         // Remove the .default("DRAFT") from status so an absent status stays
         // undefined — preventing the update from silently resetting the order

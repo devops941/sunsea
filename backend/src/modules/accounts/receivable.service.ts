@@ -162,17 +162,20 @@ class ReceivableService {
 
     const ledgerIds = Array.from(ledgerMap.values()).map((l) => l.id);
 
-    const voucherDateFilter: Prisma.DateTimeFilter = {
-      ...(startDateObj && { gte: startDateObj }),
-      ...(endDateObj ? { lte: endDateObj } : { lte: cutoffDate }),
-    };
+    const voucherDateFilter: Prisma.DateTimeFilter | undefined =
+      startDateObj || endDateObj || params?.asOnDate
+        ? {
+            ...(startDateObj && { gte: startDateObj }),
+            ...(endDateObj ? { lte: endDateObj } : params?.asOnDate ? { lte: cutoffDate } : {}),
+          }
+        : undefined;
 
     // 3. Batch fetch ALL journal items and invoices in 2 queries (not per-customer)
     const [allJournalItems, allSalesInvoices] = await Promise.all([
       prisma.journalItem.findMany({
         where: {
           OR: [{ debitLedgerId: { in: ledgerIds } }, { creditLedgerId: { in: ledgerIds } }],
-          voucher: { date: voucherDateFilter },
+          ...(voucherDateFilter && { voucher: { date: voucherDateFilter } }),
         },
         include: { voucher: true },
       }),

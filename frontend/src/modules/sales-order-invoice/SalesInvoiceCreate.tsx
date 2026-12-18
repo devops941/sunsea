@@ -2669,7 +2669,7 @@ const SalesInvoiceForm: React.FC = () => {
           ref={formRef}
           onKeyDown={handleFormKeyDown}
           data-escape-guarded
-          onSubmit={(e) => handleSubmit(e, false)}
+          onSubmit={(e) => handleSubmit(e, false, { preserveForm: true })}
           className="px-5 py-3 space-y-2"
           noValidate
         >
@@ -3137,7 +3137,7 @@ const SalesInvoiceForm: React.FC = () => {
             type="submit"
             disabled={saving || isLocked || limitExceeded !== false}
             variant="primary"
-            onClick={(e) => handleSubmit(e, false)}
+            onClick={(e) => handleSubmit(e, false, { preserveForm: true })}
           />
         </div>
       </div>

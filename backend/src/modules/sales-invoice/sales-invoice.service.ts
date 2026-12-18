@@ -154,7 +154,7 @@ class SalesInvoiceService {
       }
     }
 
-    const grandTotal = taxableAmount + taxTotal + chargeAdditions - chargeDeductions + billSundryTotal;
+    const grandTotal = Math.round((taxableAmount + taxTotal + chargeAdditions - chargeDeductions + billSundryTotal) * 100) / 100;
 
     await creditCheckService.assertCreditLimitAllowed(
       data.customerId,
@@ -164,24 +164,9 @@ class SalesInvoiceService {
 
     const computedStatus = "CONFIRMED";
 
-    // Calculate opening balance (customer's current net balance before this invoice)
-    let openingBalance = 0;
-    try {
-      const { receivableService } = require("../accounts/receivable.service");
-      const summaries = await receivableService.getReceivableSummaries({ customerId: data.customerId });
-      if (summaries && summaries.length > 0) {
-        openingBalance = Number(summaries[0].netBalance || 0);
-      } else {
-        const opBal = Number(customer.openingBalance || 0);
-        const opType = ((customer as any).openingBalanceType || "DEBIT").toUpperCase();
-        openingBalance = opType === "CREDIT" ? -Math.abs(opBal) : Math.abs(opBal);
-      }
-    } catch {
-      const opBal = Number(customer.openingBalance || 0);
-      const opType = ((customer as any).openingBalanceType || "DEBIT").toUpperCase();
-      openingBalance = opType === "CREDIT" ? -Math.abs(opBal) : Math.abs(opBal);
-    }
-    const closingBalance = openingBalance + grandTotal;
+    // Calculate opening balance (customer's current net balance before this invoice, including all posted dates)
+    const openingBalance = await this.getCustomerOpeningBalanceForInvoice(prisma, customer);
+    const closingBalance = Math.round((openingBalance + grandTotal) * 100) / 100;
 
     const invoice = await prisma.$transaction(async (tx) => {
       // Increment invoice sequence number
@@ -641,6 +626,18 @@ class SalesInvoiceService {
       const totalPaid = payments.reduce((sum, p) => sum + Number(p.amount || 0), 0);
       const unpaidPortion = Math.max(0, Math.round((Number(invoice.grandTotal) - totalPaid) * 100) / 100);
 
+      await this.revertInvoiceStockAndLedger(tx, invoice.id, invoice.invoiceNo);
+
+      // Remove posted SALES_INVOICE and linked RECEIPT vouchers so no orphan ledger entries remain
+      await tx.voucher.deleteMany({
+        where: {
+          OR: [
+            { refDocType: "SALES_INVOICE", refDocId: invoice.id },
+            { refDocType: "RECEIPT", refDocId: { startsWith: `${invoice.id}_rcpt_` } },
+          ],
+        },
+      });
+
       await tx.salesInvoice.delete({
         where: { id },
       });
@@ -668,6 +665,93 @@ class SalesInvoiceService {
     return true;
   }
 
+  /**
+   * Compute customer's net balance before a given invoice (excluding `excludeInvoiceId`
+   * when editing, and without cutting off future-dated vouchers).
+   */
+  private async getCustomerOpeningBalanceForInvoice(
+    db: any,
+    customer: any,
+    excludeInvoiceId?: string
+  ): Promise<number> {
+    const rawOpBal = Number(customer?.openingBalance || 0);
+    const opType = String(customer?.openingBalanceType || "DEBIT").toUpperCase();
+    const baseOpening = opType === "CREDIT" ? -Math.abs(rawOpBal) : Math.abs(rawOpBal);
+
+    try {
+      const ledger = await db.accountLedger.findFirst({
+        where: { customerId: customer.id },
+        select: { id: true },
+      });
+      if (!ledger) return baseOpening;
+
+      const items = await db.journalItem.findMany({
+        where: {
+          OR: [{ debitLedgerId: ledger.id }, { creditLedgerId: ledger.id }],
+        },
+        include: {
+          voucher: {
+            select: { type: true, refDocType: true, refDocId: true },
+          },
+        },
+      });
+
+      let net = baseOpening;
+      for (const item of items) {
+        const v = item.voucher;
+        if (!v) continue;
+        if (v.refDocType === "CUSTOMER_OPENING_BALANCE" || item.narration?.includes("Opening balance")) {
+          continue;
+        }
+        if (excludeInvoiceId && v.refDocType === "SALES_INVOICE" && v.refDocId === excludeInvoiceId) {
+          continue;
+        }
+        let isDebit = item.debitLedgerId === ledger.id;
+        if (v.type === "SALES_RETURN") isDebit = false;
+        const debitAmt = Number(item.debitAmount);
+        const creditAmt = Number(item.creditAmount);
+        const amt = debitAmt > 0 ? debitAmt : creditAmt;
+        net += isDebit ? amt : -amt;
+      }
+      return Math.round(net * 100) / 100;
+    } catch {
+      return baseOpening;
+    }
+  }
+
+  private async revertInvoiceStockAndLedger(tx: any, invoiceId: string, invoiceNo?: string | null) {
+    const oldAdj = await tx.stockAdjustment.findFirst({
+      where: { sourceDocument: "SALES_INVOICE", sourceDocId: invoiceId },
+    });
+    if (oldAdj) {
+      const oldAdjItems = await tx.stockAdjustmentItem.findMany({
+        where: { stockAdjustmentId: oldAdj.id },
+      });
+      for (const adjItem of oldAdjItems) {
+        if (adjItem.productItemId === null) continue;
+        const pid: bigint = adjItem.productItemId;
+        await tx.finishedGoodsStock.update({
+          where: { storeId_productItemId: { storeId: adjItem.storeId, productItemId: pid } },
+          data: { onHandQty: { increment: Number(adjItem.difference) * -1 } },
+        });
+      }
+      await tx.stockAdjustmentItem.deleteMany({ where: { stockAdjustmentId: oldAdj.id } });
+      await tx.stockAdjustment.delete({ where: { id: oldAdj.id } });
+    }
+
+    const txnOr: any[] = [];
+    if (oldAdj?.adjustmentNumber) txnOr.push({ relatedDocNo: oldAdj.adjustmentNumber });
+    if (invoiceNo) txnOr.push({ remarks: `Invoice ${invoiceNo}` });
+    if (txnOr.length > 0) {
+      await tx.finishedGoodsTransaction.deleteMany({
+        where: {
+          txnType: "STOCK_ADJUSTMENT_OUT",
+          OR: txnOr,
+        },
+      });
+    }
+  }
+
   async updateSalesInvoice(id: string, data: CreateSalesInvoiceInput, currentUser: { userId: string; companyId: string }) {
     const result = await prisma.$transaction(async (tx) => {
       // 1. Fetch existing invoice with items
@@ -682,8 +766,14 @@ class SalesInvoiceService {
       }
 
       // Revert old accounting/stock
+      const existingPayments = existing.payments
+        ? ((typeof existing.payments === "string" ? JSON.parse(existing.payments) : existing.payments) as any[])
+        : [];
+      const totalPaid = Array.isArray(existingPayments)
+        ? existingPayments.reduce((sum, p) => sum + Number(p.amount || 0), 0)
+        : 0;
       {
-        const oldUnpaidPortion = Math.max(0, Math.round(Number(existing.grandTotal) * 100) / 100);
+        const oldUnpaidPortion = Math.max(0, Math.round((Number(existing.grandTotal) - totalPaid) * 100) / 100);
 
         await tx.customer.update({
           where: { id: existing.customerId },
@@ -728,25 +818,8 @@ class SalesInvoiceService {
           }
         }
 
-        // 4. Revert old stock adjustments & finished goods stocks
-        const oldAdj = await tx.stockAdjustment.findFirst({
-          where: { sourceDocument: "SALES_INVOICE", sourceDocId: existing.id },
-        });
-        if (oldAdj) {
-          const oldAdjItems = await tx.stockAdjustmentItem.findMany({
-            where: { stockAdjustmentId: oldAdj.id },
-          });
-          for (const adjItem of oldAdjItems) {
-            if (adjItem.productItemId === null) continue;
-            const pid: bigint = adjItem.productItemId;
-            await tx.finishedGoodsStock.update({
-              where: { storeId_productItemId: { storeId: adjItem.storeId, productItemId: pid } },
-              data: { onHandQty: { increment: Number(adjItem.difference) * -1 } },
-            });
-          }
-          await tx.stockAdjustmentItem.deleteMany({ where: { stockAdjustmentId: oldAdj.id } });
-          await tx.stockAdjustment.delete({ where: { id: oldAdj.id } });
-        }
+        // 4. Revert old stock adjustments, finished goods stocks, and old stock ledger txns
+        await this.revertInvoiceStockAndLedger(tx, existing.id, existing.invoiceNo);
       }
 
       // 5. Calculate new items and totals
@@ -880,7 +953,7 @@ class SalesInvoiceService {
         }
       }
 
-      const grandTotal = updTaxableAmount + taxTotal + updChargeAdditions - updChargeDeductions + updBillSundryTotal;
+      const grandTotal = Math.round((updTaxableAmount + taxTotal + updChargeAdditions - updChargeDeductions + updBillSundryTotal) * 100) / 100;
 
       await creditCheckService.assertCreditLimitAllowed(
         data.customerId,
@@ -891,25 +964,9 @@ class SalesInvoiceService {
         }
       );
 
-      // Calculate opening balance for update (customer balance after reverting old invoice)
-      let updOpeningBalance = 0;
-      try {
-        const { receivableService } = require("../accounts/receivable.service");
-        const summaries = await receivableService.getReceivableSummaries({ customerId: data.customerId });
-        if (summaries && summaries.length > 0) {
-          // Current net already has old invoice reverted (decrement happened above)
-          updOpeningBalance = Number(summaries[0].netBalance || 0);
-        } else {
-          const opBal = Number(customer.openingBalance || 0);
-          const opType = ((customer as any).openingBalanceType || "DEBIT").toUpperCase();
-          updOpeningBalance = opType === "CREDIT" ? -Math.abs(opBal) : Math.abs(opBal);
-        }
-      } catch {
-        const opBal = Number(customer.openingBalance || 0);
-        const opType = ((customer as any).openingBalanceType || "DEBIT").toUpperCase();
-        updOpeningBalance = opType === "CREDIT" ? -Math.abs(opBal) : Math.abs(opBal);
-      }
-      const updClosingBalance = updOpeningBalance + grandTotal;
+      // Calculate opening balance for update excluding this invoice's prior voucher
+      const updOpeningBalance = await this.getCustomerOpeningBalanceForInvoice(tx, customer, id);
+      const updClosingBalance = Math.round((updOpeningBalance + grandTotal) * 100) / 100;
 
       const computedStatus = "CONFIRMED";
 
@@ -949,7 +1006,6 @@ class SalesInvoiceService {
           openingBalance: updOpeningBalance,
           closingBalance: updClosingBalance,
           status: computedStatus,
-          payments: [] as any,
           items: { create: invoiceItems },
         },
         include: {
@@ -964,7 +1020,7 @@ class SalesInvoiceService {
 
       // Apply accounting/stock
       {
-        const newUnpaidPortion = Math.max(0, Math.round(grandTotal * 100) / 100);
+        const newUnpaidPortion = Math.max(0, Math.round((grandTotal - totalPaid) * 100) / 100);
         await tx.customer.update({
           where: { id: data.customerId },
           data: { outstandingAmount: { increment: newUnpaidPortion } },

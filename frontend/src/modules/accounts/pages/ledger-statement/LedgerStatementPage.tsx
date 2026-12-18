@@ -286,13 +286,14 @@ export const LedgerStatementPage: React.FC = () => {
 
   // Persist every commit so next open starts with the user's last-picked toggles.
   useEffect(() => { saveOptions(options); }, [options]);
-  // Default date range: current Indian financial year (Apr 1 → today).
-  // If we're in Jan–Mar, FY starts in April of the previous calendar year.
+  // Default date range: current Indian financial year (Apr 1 → Mar 31 of FY end)
+  // so invoices dated later in the current FY (e.g. post-dated / upcoming dates)
+  // are visible in the ledger immediately without manual date adjustment.
   const isoDate = (d: Date) => d.toISOString().split("T")[0];
   const today = new Date();
   const fyStartYear = today.getMonth() < 3 ? today.getFullYear() - 1 : today.getFullYear();
-  const defaultStartDate = isoDate(new Date(fyStartYear, 3, 1));
-  const defaultEndDate = isoDate(today);
+  const defaultStartDate = isoDate(new Date(Date.UTC(fyStartYear, 3, 1)));
+  const defaultEndDate = isoDate(new Date(Date.UTC(fyStartYear + 1, 2, 31)));
   // Options-dialog draft state (only committed to real state when OK is clicked)
   const [draftLedgerId, setDraftLedgerId] = useState<number | null>(urlSeed.acc);
   const [draftGroup, setDraftGroup] = useState<string | null>(null);
@@ -406,9 +407,13 @@ export const LedgerStatementPage: React.FC = () => {
       case "SALES":
       case "SALES_INVOICE":
         return row.refDocId ? `/sales-invoices/details/${row.refDocId}` : null;
+      case "SALES_RETURN":
+        return row.refDocId ? `/sales-returns/details/${row.refDocId}` : null;
       case "PURCHASE":
       case "GRN":
         return row.refDocId ? `/invoice/details/${row.refDocId}` : null;
+      case "PURCHASE_RETURN":
+        return row.refDocId ? `/purchase-returns/edit/${row.refDocId}` : null;
       case "EXPENSE":
         return row.refDocId ? `/accounts/expenses/${row.refDocId}` : null;
       default:
