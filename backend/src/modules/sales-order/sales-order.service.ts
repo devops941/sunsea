@@ -9,6 +9,7 @@ import {
 } from "./sales-order.validation";
 import { logAudit } from "../../utils/auditLog.util";
 import creditCheckService from "./creditCheckService";
+import { periodService } from "../accounts/period.service";
 
 // ─── Shared zero constant ──────────────────────────────────────────────────────
 
@@ -172,6 +173,7 @@ class SalesOrderService {
 
     async create(data: CreateSalesOrderInput, _permissions: string[] = [], userId?: string) {
         if (!data.items || data.items.length === 0) throw new ApiError(400, "At least one item is required");
+        await periodService.assertDateIsOpen(data.orderDate ? new Date(data.orderDate) : new Date());
         this.assertNoDuplicateProducts(data.items);
 
         const customer = await prisma.customer.findUnique({
@@ -451,6 +453,11 @@ class SalesOrderService {
         const existing = await this.findById(id, _permissions);
         const existingStatus = (existing as any).status as string;
 
+        await periodService.assertDateIsOpen((existing as any).orderDate);
+        if (data.orderDate) {
+            await periodService.assertDateIsOpen(new Date(data.orderDate));
+        }
+
         if (!["DRAFT", "CONFIRMED", "QUOTED", "QUOTATION_IN_PROGRESS", "QUOTATION_COMPLETED", "CUSTOMER_REJECTED"].includes(existingStatus)) {
             throw new ApiError(409, `Cannot edit order in status ${existingStatus}.`);
         }
@@ -598,6 +605,7 @@ class SalesOrderService {
 
     async delete(id: number, _permissions: string[] = [], userId?: string) {
         const order = await this.findById(id);
+        await periodService.assertDateIsOpen((order as any).orderDate);
         const status = (order as any).status as string;
 
         const deletableStatuses = [

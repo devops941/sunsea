@@ -136,30 +136,63 @@ const BaseLayout = () => {
         {/* Horizontal Navigation (Large screens) */}
         <HorizontalNav />
 
-        {/* Active Restore View Read-Only Banner */}
+        {/* Active Restore View Read-Only Snapshot Bar */}
         {activeRestoreId && (
-          <div className="bg-amber-50 dark:bg-amber-950/50 border-b border-amber-300/80 dark:border-amber-700/60 px-3 sm:px-6 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
-            <div className="flex items-center gap-2 text-amber-900 dark:text-amber-200 font-semibold min-w-0">
-              <span className="inline-flex items-center px-2 py-0.5 rounded bg-amber-600 text-white text-[10px] font-black uppercase tracking-wider shrink-0">
+          <div className="bg-gradient-to-r from-amber-500/12 via-amber-500/6 to-teal-500/10 dark:from-amber-500/15 dark:via-slate-900/60 dark:to-teal-500/10 border-b border-amber-500/25 px-3 sm:px-6 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
+            <div className="flex flex-wrap items-center gap-2 text-ink min-w-0">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-500/20 border border-amber-500/40 text-amber-700 dark:text-amber-300 text-[10px] font-bold uppercase tracking-wider shrink-0">
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
                 Read-Only Snapshot
               </span>
-              <span className="truncate">
-                {restoreError
-                  ? restoreError
-                  : `Viewing backup of ${
-                      restoreInfo?.backupCreatedAt
-                        ? new Date(restoreInfo.backupCreatedAt).toLocaleString('en-IN')
-                        : '...'
-                    } (${activeRestoreId}) — Live database untouched`}
-              </span>
+              {restoreError ? (
+                <span className="text-rose-600 dark:text-rose-400 font-semibold truncate">
+                  {restoreError}
+                </span>
+              ) : (
+                <>
+                  <span className="text-ink-muted font-medium truncate">
+                    Backup of{" "}
+                    <strong className="text-ink font-semibold">
+                      {restoreInfo?.backupCreatedAt
+                        ? new Date(restoreInfo.backupCreatedAt).toLocaleString("en-IN", {
+                            day: "2-digit",
+                            month: "short",
+                            year: "numeric",
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })
+                        : "..."}
+                    </strong>
+                  </span>
+                  {restoreInfo?.sourceFileName && (
+                    <span className="hidden md:inline-flex items-center px-2 py-0.5 rounded-md bg-card-2 border border-line text-[11px] font-mono text-ink-muted truncate max-w-[320px]">
+                      {restoreInfo.sourceFileName}
+                    </span>
+                  )}
+                  {restoreInfo?.scope && (
+                    <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-md bg-teal-500/10 border border-teal-500/25 text-teal-700 dark:text-teal-300 text-[10px] font-bold">
+                      {restoreInfo.scope}
+                      {restoreInfo.rowCountTotal > 0
+                        ? ` · ${restoreInfo.rowCountTotal.toLocaleString("en-IN")} rows`
+                        : ""}
+                    </span>
+                  )}
+                </>
+              )}
             </div>
-            <button
-              type="button"
-              onClick={() => exitRestoreView()}
-              className="px-2.5 py-0.5 rounded bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold cursor-pointer transition-colors shrink-0"
-            >
-              Exit Restore View
-            </button>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <span className="hidden lg:inline text-[11px] text-ink-subtle font-medium">
+                Live ERP database is untouched
+              </span>
+              <button
+                type="button"
+                onClick={() => exitRestoreView()}
+                className="min-[992px]:hidden px-2.5 py-1 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold cursor-pointer transition-colors shrink-0"
+              >
+                Exit Restore View
+              </button>
+            </div>
           </div>
         )}
 

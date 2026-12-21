@@ -4,7 +4,7 @@ import {
   FaExchangeAlt, FaWarehouse, FaChartBar,
   FaCalendarCheck, FaTachometerAlt,
   FaLock, FaKey, FaChevronDown, FaChevronRight,
-  FaUserTie,
+  FaUserTie, FaHeadset,
 } from "react-icons/fa";
 import { toast } from "react-toastify";
 import SelectInput from "../../../components/form/SelectInput/SelectInput";
@@ -73,6 +73,14 @@ const SECTION_STYLE: Record<string, {
     badgeInactive: "bg-blue-500/15 text-blue-400",
     iconClass: "text-blue-400",
     hex: "#2563eb",
+  },
+  telecaller: {
+    activeBg: "bg-indigo-600",
+    activeShadow: "shadow-indigo-600/30",
+    badgeActive: "bg-white/20 text-white",
+    badgeInactive: "bg-indigo-500/15 text-indigo-400",
+    iconClass: "text-indigo-400",
+    hex: "#4f46e5",
   },
   production: {
     activeBg: "bg-rose-600",
@@ -151,6 +159,7 @@ const MODULE_GROUPS: ModuleGroup[] = [
       { key: "email-config", label: "Email Config", subGroup: "Configuration" },
       { key: "invoice-settings", label: "Invoice Settings", subGroup: "Configuration" },
       { key: "audit-reports", label: "Audit Logs", subGroup: "Configuration" },
+      { key: "backup-restore", label: "Backup & Restore", subGroup: "Backup & Restore" },
       { key: "users", label: "System Users", subGroup: "Other" },
       { key: "permissions", label: "Permissions", subGroup: "Other" },
       { key: "gst_tax", label: "GST Tax Rates", subGroup: "Other" },
@@ -171,11 +180,6 @@ const MODULE_GROUPS: ModuleGroup[] = [
       { key: "sales-returns", label: "Sales Return (Cr. Note)" },
       { key: "purchase-returns", label: "Purchase Return (Dr. Note)" },
       { key: "vouchers", label: "Payment / Receipt / Journal / Contra / Expenses" },
-      { key: "telecaller-dashboard", label: "Telecaller Dashboard" },
-      { key: "telecaller-calls", label: "Telecaller Calling & Call History" },
-      { key: "telecaller-followups", label: "Telecaller Follow-ups" },
-      { key: "telecallers", label: "Telecallers Master & Customer Allocation" },
-      { key: "telecaller-reports", label: "Telecaller Reports & Export" },
     ],
   },
   {
@@ -187,6 +191,19 @@ const MODULE_GROUPS: ModuleGroup[] = [
       { key: "sales-reps", label: "Sales Representatives (Master)" },
       { key: "sales-rep-daily-log", label: "Daily Route & Collection Sheet" },
       { key: "sales-rep-reminders", label: "Follow-up Reminders" },
+    ],
+  },
+  {
+    id: "telecaller",
+    groupName: "Telecaller",
+    icon: <FaHeadset />,
+    colorId: "telecaller",
+    modules: [
+      { key: "telecallers", label: "Telecallers Master & Customer Allocation" },
+      { key: "telecaller-dashboard", label: "Telecaller Analytics Dashboard" },
+      { key: "telecaller-calls", label: "Telecaller Calling & Call History" },
+      { key: "telecaller-followups", label: "Telecaller Follow-ups" },
+      { key: "telecaller-reports", label: "Telecaller Reports & Export" },
     ],
   },
   {
@@ -594,117 +611,115 @@ const RolePermissionMapping: React.FC = () => {
   // ── Render ──────────────────────────────────────────────────────────────────
   return (
     <div className="flex-1 min-h-0 overflow-y-auto">
-    <div className="max-w-[1180px] xl:mr-auto space-y-5 pb-6">
-      {/* ROLE SELECTOR */}
-      <div className="bg-card rounded-2xl border border-line shadow-sm overflow-hidden">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-5 py-4 border-b border-line">
-          <h2 className="text-lg font-bold text-ink">Role Permissions Matrix</h2>
-          <div className="flex items-center gap-2 bg-gradient-to-r from-violet-600/20 to-indigo-600/20 px-3 py-1.5 rounded-lg border border-violet-500/20 shrink-0">
-            <FaShieldAlt className="text-violet-400 text-sm" />
-            <div>
-              <div className="text-[9px] text-violet-300/80 font-semibold uppercase tracking-wider leading-none mb-0.5">Total Active</div>
-              <div className="text-lg font-extrabold text-violet-300 leading-none">{assignedIds.size}</div>
-            </div>
+    <div className="w-full pb-6">
+      <div className="bg-card rounded-2xl border border-line-soft shadow-xs overflow-x-clip">
+        {/* TOP HEADER & ROLE SELECTOR */}
+        <div className="px-5 py-4 border-b border-line-soft bg-card-2/40 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="min-w-0">
+            <h2 className="text-base sm:text-lg font-bold text-ink leading-tight">Role Permissions Matrix</h2>
+            <p className="text-xs text-ink-subtle mt-0.5">
+              Editing{" "}
+              <span className="font-semibold text-violet-400">{selectedRoleName || "—"}</span>
+              {" · "}Changes apply immediately
+            </p>
           </div>
-        </div>
-        <div className="p-4">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
-          <div className="lg:col-span-4">
-            <SelectInput
-              label="Target Role"
-              name="roleSelector"
-              value={selectedRoleId}
-              options={roleOptions}
-              onChange={e => setSelectedRoleId(e.target.value)}
-            />
-          </div>
-          <div className="lg:col-span-8 flex items-start gap-3">
-            <div className="p-2.5 bg-violet-500/10 text-violet-400 rounded-xl shrink-0 mt-1">
-              <FaSlidersH className="text-xl" />
-            </div>
-            <div>
-              <p className="text-xs font-bold text-ink mb-0.5">
-                Modifying Policy:{" "}
-                <span className="text-violet-400">{selectedRoleName || "—"}</span>
-              </p>
-              <p className="text-[10px] text-ink-subtle leading-relaxed">
-                Changes take effect immediately. Verify you are editing the correct role before modifying access levels.
-              </p>
-            </div>
-          </div>
-        </div>
-        </div>
-      </div>
 
-      {/* MAIN */}
-      {loading && permissions.length === 0 ? (
-        <CommonLoader text="Loading permissions..." fullScreen={false} />
-      ) : (
-        <div className="flex gap-5">
+          <div className="flex flex-wrap items-center gap-3 shrink-0">
+            <div className="w-full sm:w-72 shrink-0">
+              <SelectInput
+                name="roleSelector"
+                value={selectedRoleId}
+                hideLabel
+                noMargin
+                defaultOptionLabel="Select Target Role"
+                options={roleOptions}
+                onChange={e => setSelectedRoleId(e.target.value)}
+              />
+            </div>
 
-          {/* ── LEFT SIDEBAR ── */}
-          <div className="w-44 shrink-0 space-y-1">
-            {enrichedGroups.map(group => {
-              const gs = SECTION_STYLE[group.colorId];
-              const isActive = activeGroupId === group.id;
-              const pct = group.totalPerms > 0
-                ? Math.round((group.assignedTotal / group.totalPerms) * 100)
-                : 0;
-              return (
-                <button
-                  key={group.id}
-                  onClick={() => setActiveGroupId(group.id)}
-                  className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-left text-xs font-medium transition-all duration-200 border ${isActive
-                      ? `${gs.activeBg} text-white border-transparent shadow-lg ${gs.activeShadow} scale-[1.02]`
-                      : "bg-card border-line hover:bg-card-2 hover:border-line-soft text-ink shadow-sm"
-                    }`}
-                >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span className={`text-xs shrink-0 ${isActive ? "text-white" : gs.iconClass}`}>
-                      {group.icon}
+            <div className="flex items-center gap-2.5 bg-violet-500/10 px-3.5 py-2 rounded-xl border border-violet-500/20 shrink-0">
+              <FaShieldAlt className="text-violet-400 text-sm" />
+              <div>
+                <div className="text-[10px] text-violet-300/80 font-semibold uppercase tracking-wider leading-none mb-0.5">Total Active</div>
+                <div className="text-base font-extrabold text-violet-300 leading-none">{assignedIds.size}</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* MAIN SPLIT WORKSPACE */}
+        {loading && permissions.length === 0 ? (
+          <div className="py-16">
+            <CommonLoader text="Loading permissions..." fullScreen={false} />
+          </div>
+        ) : (
+          <div className="flex flex-col md:flex-row items-start">
+
+            {/* ── LEFT MODULE RAIL (sticky on scroll) ── */}
+            <div className="w-full md:w-56 shrink-0 p-3 space-y-1 border-b md:border-b-0 md:border-r border-line-soft md:sticky md:top-0 md:self-start">
+              <div className="px-2.5 pb-1.5 text-[10px] font-bold uppercase tracking-wider text-ink-subtle">
+                Modules
+              </div>
+              {enrichedGroups.map(group => {
+                const gs = SECTION_STYLE[group.colorId];
+                const isActive = activeGroupId === group.id;
+                const pct = group.totalPerms > 0
+                  ? Math.round((group.assignedTotal / group.totalPerms) * 100)
+                  : 0;
+                return (
+                  <button
+                    key={group.id}
+                    onClick={() => setActiveGroupId(group.id)}
+                    className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-left text-xs font-medium transition-all duration-150 cursor-pointer ${isActive
+                        ? `${gs.activeBg} text-white shadow-md ${gs.activeShadow}`
+                        : "hover:bg-card-2 text-ink-muted hover:text-ink"
+                      }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className={`text-xs shrink-0 ${isActive ? "text-white" : gs.iconClass}`}>
+                        {group.icon}
+                      </span>
+                      <span className="truncate text-xs font-semibold">{group.groupName}</span>
+                    </div>
+                    <span className={`ml-1.5 shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded-full ${isActive ? gs.badgeActive : gs.badgeInactive
+                      }`}>
+                      {pct}%
                     </span>
-                    <span className="truncate text-xs font-semibold">{group.groupName}</span>
-                  </div>
-                  <span className={`ml-1 shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded-full ${isActive ? gs.badgeActive : gs.badgeInactive
-                    }`}>
-                    {pct}%
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+                  </button>
+                );
+              })}
+            </div>
 
-          {/* ── RIGHT PANEL ── */}
-          <div className="flex-1 min-w-0">
-            {activeGroup && (
-              <div className="bg-card rounded-2xl border border-line shadow-sm overflow-hidden">
+            {/* ── RIGHT MATRIX PANE ── */}
+            <div className="flex-1 min-w-0 w-full">
+              {activeGroup && (
+                <div>
+                  {/* Panel header */}
+                  <div className="flex items-center justify-between px-5 py-3.5 border-b border-line-soft bg-card-2/30">
+                    <div className="flex items-center gap-2.5">
+                      <div className={`text-base p-2 rounded-xl ${s.iconClass} bg-card-2 border border-line-soft`}>{activeGroup.icon}</div>
+                      <div>
+                        <h3 className="font-bold text-ink text-sm">{activeGroup.groupName}</h3>
+                        <p className="text-xs text-ink-muted">
+                          <span className="font-semibold text-ink">{activeGroup.assignedTotal}</span> of <span className="font-semibold">{activeGroup.totalPerms}</span> permissions active
+                          {activeGroup.totalPerms === 0 && " — no DB permission records yet"}
+                        </p>
+                      </div>
+                    </div>
 
-                {/* Panel header */}
-                <div className="flex items-center justify-between px-4 py-3 border-b border-line bg-card-2/80">
-                  <div className="flex items-center gap-2">
-                    <div className={`text-base p-1.5 rounded-lg ${s.iconClass} bg-card border border-line-soft`}>{activeGroup.icon}</div>
-                    <div>
-                      <h3 className="font-bold text-ink text-sm">{activeGroup.groupName}</h3>
-                      <p className="text-xs text-ink-muted">
-                        <span className="font-semibold text-ink">{activeGroup.assignedTotal}</span> of <span className="font-semibold">{activeGroup.totalPerms}</span> permissions active
-                        {activeGroup.totalPerms === 0 && " — no DB permission records yet"}
-                      </p>
+                    {/* Group select-all checkbox */}
+                    <div className="flex items-center gap-2">
+                      <Cb
+                        checked={groupState.checked}
+                        indeterminate={groupState.indeterminate}
+                        onChange={toggleGroup}
+                        hex={s.hex}
+                        disabled={busy || activeGroup.totalPerms === 0}
+                        size={17}
+                      />
+                      <span className="text-xs text-ink-muted font-semibold select-none">Select All</span>
                     </div>
                   </div>
-
-                  {/* Group select-all checkbox */}
-                  <div className="flex items-center gap-2">
-                    <Cb
-                      checked={groupState.checked}
-                      indeterminate={groupState.indeterminate}
-                      onChange={toggleGroup}
-                      hex={s.hex}
-                      disabled={busy || activeGroup.totalPerms === 0}
-                      size={17}
-                    />
-                    <span className="text-xs text-ink-muted font-semibold select-none">Select All</span>
-                  </div>
-                </div>
 
                 {/* Matrix table */}
                 <div className="overflow-x-auto">
@@ -934,38 +949,24 @@ const RolePermissionMapping: React.FC = () => {
                   </table>
                 </div>
 
-                {/* Footer legend */}
-                <div className="px-4 py-2 bg-card-2/80 border-t border-line flex items-center gap-3 flex-wrap">
-                  <div className="flex items-center gap-1">
-                    <span className="inline-block rounded" style={{ width: 16, height: 2, background: "#64748b" }} />
-                    <span className="text-[10px] text-ink-subtle">No DB record</span>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <Cb checked={false} indeterminate onChange={() => { }} hex="#6b7280" size={12} disabled />
-                    <span className="text-[10px] text-ink-subtle">Partially assigned</span>
-                  </div>
-                  {isSuperAdmin && (
-                    <div className="flex items-center gap-1">
-                      <FaKey className="text-violet-400" size={8} />
-                      <span className="text-[10px] text-violet-400 font-medium">Special Access</span>
-                      <span className="text-[10px] text-ink-subtle">— Super Admin only</span>
-                    </div>
-                  )}
-                  {busy && (
-                    <div className="ml-auto flex items-center gap-1.5 text-xs text-ink-subtle">
+                {/* Saving indicator */}
+                {busy && (
+                  <div className="px-4 py-2 bg-card-2/80 border-t border-line flex items-center justify-end">
+                    <div className="flex items-center gap-1.5 text-xs text-ink-subtle">
                       <svg className="animate-spin w-3.5 h-3.5 text-ink-subtle" viewBox="0 0 24 24" fill="none">
                         <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
                         <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z" />
                       </svg>
                       Saving…
                     </div>
-                  )}
-                </div>
+                  </div>
+                )}
               </div>
             )}
           </div>
         </div>
       )}
+      </div>
     </div>
     </div>
   );

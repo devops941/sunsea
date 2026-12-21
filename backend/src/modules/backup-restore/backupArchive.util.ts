@@ -563,7 +563,7 @@ export async function readAndVerifySunseaArchive(
         }
       } catch {
         throw new ApiError(
-          401,
+          400,
           "Incorrect Backup Password or corrupted encrypted archive."
         );
       }
@@ -632,7 +632,7 @@ export async function readAndVerifySunseaArchive(
         ]);
       } catch {
         throw new ApiError(
-          401,
+          400,
           "Incorrect Backup Password or corrupted encrypted archive."
         );
       }

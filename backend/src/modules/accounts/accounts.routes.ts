@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { accountsController } from "./accounts.controller";
+import { requireSuperAdmin } from "../../middleware/permission.middleware";
 
 const router = Router();
 
@@ -29,8 +30,8 @@ router.get("/profit-loss/by-period", (req, res, next) => accountsController.getP
 
 // Accounting Periods
 router.get("/periods", (req, res, next) => accountsController.listPeriods(req, res, next));
-router.post("/periods", (req, res, next) => accountsController.createPeriod(req, res, next));
-router.post("/periods/:id/close", (req, res, next) => accountsController.closePeriod(req, res, next));
-router.post("/periods/:id/reopen", (req, res, next) => accountsController.reopenPeriod(req, res, next));
+router.post("/periods", requireSuperAdmin(), (req, res, next) => accountsController.createPeriod(req, res, next));
+router.post("/periods/:id/close", requireSuperAdmin(), (req, res, next) => accountsController.closePeriod(req, res, next));
+router.post("/periods/:id/reopen", requireSuperAdmin(), (req, res, next) => accountsController.reopenPeriod(req, res, next));
 
 export default router;

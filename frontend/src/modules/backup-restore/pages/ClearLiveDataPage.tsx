@@ -26,7 +26,7 @@ const LABEL_CLASS =
 
 const ClearLiveDataPage: React.FC = () => {
   const { user } = useAppSelector((state) => state.auth);
-  const isSuperAdmin = Boolean(user?.isSuperAdmin || user?.roleId === "ROLE_ADMIN");
+  const isSuperAdmin = Boolean(user?.isSuperAdmin || user?.userId?.startsWith("admin_"));
 
   const [option, setOption] = useState<"CUTOFF_DATE" | "CLEAR_ALL">("CUTOFF_DATE");
   const [cutoffDate, setCutoffDate] = useState("2026-03-31");
@@ -91,10 +91,16 @@ const ClearLiveDataPage: React.FC = () => {
       );
 
       if (downloadSafetyCopy) {
-        await backupRestoreService.downloadBackup(
-          res.safetyBackup.id,
-          res.safetyBackup.fileName
-        );
+        try {
+          await backupRestoreService.downloadBackup(
+            res.safetyBackup.id,
+            res.safetyBackup.fileName
+          );
+        } catch {
+          toast.warning(
+            `Safety backup ${res.safetyBackup.backupCode} saved on server, but auto-download failed. You can download it from Backup History.`
+          );
+        }
       }
     } catch (err: any) {
       toast.error(err?.response?.data?.message || "Failed to clear Live data");

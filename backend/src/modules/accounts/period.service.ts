@@ -46,21 +46,30 @@ class PeriodService {
 
   /**
    * Check if a given date falls in a closed accounting period.
+   * Normalizes timestamp to IST calendar date (`YYYY-MM-DDT00:00:00.000Z`)
+   * so `@db.Date` boundaries (`startDate` / `endDate`) lock the full closing day too.
    * Throws ApiError(403) if locked.
    */
-  async assertDateIsOpen(date: Date, companyId: string) {
+  async assertDateIsOpen(dateInput: Date | string, companyId?: string) {
+    if (!dateInput) return;
+    const raw = dateInput instanceof Date ? dateInput : new Date(dateInput);
+    if (Number.isNaN(raw.getTime())) return;
+
+    const istYmd = raw.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+    const dayDate = new Date(`${istYmd}T00:00:00.000Z`);
+
     const closedPeriod = await (prisma as any).accountingPeriod.findFirst({
       where: {
-        companyId,
         isClosed: true,
-        startDate: { lte: date },
-        endDate: { gte: date },
+        startDate: { lte: dayDate },
+        endDate: { gte: dayDate },
+        ...(companyId ? { companyId } : {}),
       },
     });
     if (closedPeriod) {
       throw new ApiError(
         403,
-        `Date ${date.toISOString().split("T")[0]} falls in a closed accounting period: "${closedPeriod.periodName}". Reopen the period before making entries.`
+        `Date ${istYmd} falls in closed accounting period "${closedPeriod.periodName}". Contact Super Admin to reopen the period before making or editing entries.`
       );
     }
   }

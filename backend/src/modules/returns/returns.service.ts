@@ -7,6 +7,7 @@ import { voucherPostingService } from "../accounts/voucherPosting.service";
 import rawMaterialStockService from "../raw-material-stock/raw-material-stock.service";
 import { vouchersService } from "../vouchers/vouchers.service";
 import { logAudit } from "../../utils/auditLog.util";
+import { periodService } from "../accounts/period.service";
 
 class ReturnsService {
   private generateReturnNo(prefix: string): string {
@@ -155,6 +156,7 @@ class ReturnsService {
   async createSalesReturn(data: CreateSalesReturnInput, createdBy?: string) {
     const customer = await prisma.customer.findUnique({ where: { id: data.customerId } });
     if (!customer) throw new ApiError(404, "Customer not found");
+    await periodService.assertDateIsOpen(data.returnDate ? new Date(data.returnDate) : new Date());
 
     const salesReturn = await prisma.$transaction(
       async (tx) => {
@@ -365,6 +367,11 @@ class ReturnsService {
       include: { items: true },
     });
     if (!existing) throw new ApiError(404, "Sales return not found");
+
+    await periodService.assertDateIsOpen(existing.returnDate);
+    if ((data as any).returnDate) {
+      await periodService.assertDateIsOpen(new Date((data as any).returnDate));
+    }
 
     const customer = await prisma.customer.findUnique({ where: { id: data.customerId } });
     if (!customer) throw new ApiError(404, "Customer not found");
@@ -638,6 +645,7 @@ class ReturnsService {
   async createPurchaseReturn(data: CreatePurchaseReturnInput, createdBy?: string) {
     const supplier = await prisma.supplier.findUnique({ where: { id: data.supplierId } });
     if (!supplier) throw new ApiError(404, "Supplier not found");
+    await periodService.assertDateIsOpen((data as any).returnDate ? new Date((data as any).returnDate) : new Date());
 
     const purchaseReturn = await prisma.$transaction(
       async (tx) => {
@@ -846,6 +854,11 @@ class ReturnsService {
       include: { items: true },
     });
     if (!existing) throw new ApiError(404, "Purchase return not found");
+
+    await periodService.assertDateIsOpen(existing.returnDate);
+    if ((data as any).returnDate) {
+      await periodService.assertDateIsOpen(new Date((data as any).returnDate));
+    }
 
     const supplier = await prisma.supplier.findUnique({ where: { id: data.supplierId } });
     if (!supplier) throw new ApiError(404, "Supplier not found");

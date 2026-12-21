@@ -254,6 +254,7 @@ const SalesInvoiceForm: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const location = useLocation();
   const preselectedOrderId: string | undefined = (location.state as any)?.preselectedOrderId;
+  const isFreshNav: boolean = Boolean((location.state as any)?.fresh);
   const isEditMode = Boolean(id);
   const dispatch = useDispatch<any>();
   const { data: company } = useSelector((state: any) => state.company);
@@ -328,9 +329,9 @@ const SalesInvoiceForm: React.FC = () => {
 
   const { pendingDraft, markRestored, clearDraft } = useFormDraft<SalesInvoiceDraft>({
     storageKey: "sunsea:sales-invoice:create-draft",
-    enabled: !isEditMode,
+    enabled: !isEditMode && !f2Saved,
     snapshot: draftSnapshot,
-    skipRestore: Boolean(preselectedOrderId),
+    skipRestore: Boolean(preselectedOrderId) || isFreshNav,
   });
 
   const formRef = useRef<HTMLFormElement>(null);

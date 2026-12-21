@@ -3,8 +3,8 @@ import { toast } from "react-toastify";
 import {
   FaDownload,
   FaEye,
+  FaEyeSlash,
   FaLock,
-  FaTrash,
   FaSync,
   FaHistory,
 } from "react-icons/fa";
@@ -14,6 +14,15 @@ import DataTable, {
 } from "../../../components/ui/table/DataTable";
 import { StatusBadge } from "../../../components/ui/StatusBadge/Badge";
 import CommonConfirmModal from "../../../components/ui/CommonConfirmModal/CommonConfirmModal";
+import CommonModal from "../../../components/ui/Modal/CommonModal";
+import CustomButton from "../../../components/ui/Button/Button";
+import DeleteButton from "../../../components/ui/DeleteButton/DeleteButton";
+import SearchInput from "../../../components/ui/SearchInput/SearchInput";
+import SelectInput from "../../../components/form/SelectInput/SelectInput";
+import { usePermission } from "../../../hooks/usePermission";
+import { useSocketSync } from "../../../hooks/useSocketSync";
+import { usePageShortcuts } from "../../../hooks/usePageShortcuts";
+import { useInfiniteList } from "../../../hooks/useInfiniteList";
 import backupRestoreService, {
   triggerBackupOverviewRefresh,
   type BackupRecordItem,
@@ -28,10 +37,11 @@ function formatBytes(raw: string | number): string {
 }
 
 const BackupHistoryPage: React.FC = () => {
-  const [items, setItems] = useState<BackupRecordItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { can } = usePermission();
   const [scopeFilter, setScopeFilter] = useState("");
   const [modeFilter, setModeFilter] = useState("");
+  const [searchTerm, setSearchTerm] = useState("");
+  const [showRestorePassword, setShowRestorePassword] = useState(false);
   const [openingId, setOpeningId] = useState<string | null>(null);
   const [passwordPromptRecord, setPasswordPromptRecord] =
     useState<BackupRecordItem | null>(null);
@@ -39,25 +49,48 @@ const BackupHistoryPage: React.FC = () => {
   const [deleteTarget, setDeleteTarget] = useState<BackupRecordItem | null>(null);
   const [deleting, setDeleting] = useState(false);
 
-  const fetchBackups = useCallback(async () => {
-    setLoading(true);
-    try {
+  const fetcher = useCallback(
+    async (page: number, pageSize: number) => {
       const res = await backupRestoreService.listBackups({
         scope: scopeFilter || undefined,
         mode: modeFilter || undefined,
-        limit: 50,
+        page,
+        limit: pageSize,
       });
-      setItems(res.items || []);
-    } catch (err: any) {
-      toast.error(err?.response?.data?.message || "Failed to load backup history");
-    } finally {
-      setLoading(false);
-    }
-  }, [scopeFilter, modeFilter]);
+      return { data: res.items || [], total: res.total ?? (res.items || []).length };
+    },
+    [scopeFilter, modeFilter]
+  );
 
-  useEffect(() => {
-    fetchBackups();
-  }, [fetchBackups]);
+  const {
+    items,
+    total,
+    loading,
+    loadingMore,
+    hasMore,
+    loadMore,
+    refresh: fetchBackups,
+  } = useInfiniteList<BackupRecordItem>({
+    fetcher,
+    resetKey: `${scopeFilter}:${modeFilter}`,
+    socketModule: "backupRestore",
+    enabled: can("backup-restore.view"),
+  });
+
+  const filteredItems = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    if (!q) return items;
+    return items.filter(
+      (rec) =>
+        rec.backupCode.toLowerCase().includes(q) ||
+        rec.fileName.toLowerCase().includes(q) ||
+        (rec.notes || "").toLowerCase().includes(q) ||
+        (rec.createdByName || "").toLowerCase().includes(q)
+    );
+  }, [items, searchTerm]);
+
+  useSocketSync("backupRestore", undefined, fetchBackups);
+  usePageShortcuts({ onRefresh: fetchBackups });
 
   const handleOpenViewRestore = useCallback(
     async (rec: BackupRecordItem, pw?: string) => {
@@ -74,16 +107,41 @@ const BackupHistoryPage: React.FC = () => {
           password: pw,
         });
         toast.success(`Opening View Restore (${session.restoreId})...`);
+        setPasswordPromptRecord(null);
+        setShowRestorePassword(false);
         enterRestoreView(session.restoreId, "/dashboard");
       } catch (err: any) {
         toast.error(err?.response?.data?.message || "Failed to open View Restore");
       } finally {
         setOpeningId(null);
-        setPasswordPromptRecord(null);
       }
     },
     []
   );
+
+  // Support F2 (submit) and Escape (close) inside the Enter Backup Password modal
+  useEffect(() => {
+    if (!passwordPromptRecord) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "F2") {
+        e.preventDefault();
+        e.stopPropagation();
+        if (openingId !== null) return;
+        if (!restorePassword.trim()) {
+          toast.error("Please enter the backup password.");
+          return;
+        }
+        handleOpenViewRestore(passwordPromptRecord, restorePassword);
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setPasswordPromptRecord(null);
+        setShowRestorePassword(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [passwordPromptRecord, restorePassword, openingId, handleOpenViewRestore]);
 
   const handleConfirmDelete = async () => {
     if (!deleteTarget) return;
@@ -189,42 +247,41 @@ const BackupHistoryPage: React.FC = () => {
           <div className="flex items-center justify-end gap-1.5">
             {rec.fileExists && rec.status === "COMPLETED" && (
               <>
-                <button
-                  type="button"
-                  onClick={() =>
-                    backupRestoreService.downloadBackup(rec.id, rec.fileName)
-                  }
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-card-2 border border-line hover:border-teal-500/40 text-[11px] font-bold text-ink-muted hover:text-ink cursor-pointer transition-colors"
-                  title="Download .DAT archive"
-                >
-                  <FaDownload className="text-[9px]" />
-                  <span>Download</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={openingId === rec.id}
-                  onClick={() => handleOpenViewRestore(rec)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-600 hover:bg-teal-700 disabled:opacity-60 text-white text-[11px] font-bold cursor-pointer transition-colors"
-                  title="Open in isolated Read-Only View Restore"
-                >
-                  <FaEye className="text-[9px]" />
-                  <span>{openingId === rec.id ? "Opening..." : "View Restore"}</span>
-                </button>
+                {can("backup-restore.export") && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      backupRestoreService.downloadBackup(rec.id, rec.fileName)
+                    }
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-card-2 border border-line hover:border-teal-500/40 text-[11px] font-bold text-ink-muted hover:text-ink cursor-pointer transition-colors"
+                    title="Download .DAT archive"
+                  >
+                    <FaDownload className="text-[9px]" />
+                    <span>Download</span>
+                  </button>
+                )}
+                {can("backup-restore.restore") && (
+                  <button
+                    type="button"
+                    disabled={openingId === rec.id}
+                    onClick={() => handleOpenViewRestore(rec)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-600 hover:bg-teal-700 disabled:opacity-60 text-white text-[11px] font-bold cursor-pointer transition-colors"
+                    title="Open in isolated Read-Only View Restore"
+                  >
+                    <FaEye className="text-[9px]" />
+                    <span>{openingId === rec.id ? "Opening..." : "View Restore"}</span>
+                  </button>
+                )}
               </>
             )}
-            <button
-              type="button"
-              onClick={() => setDeleteTarget(rec)}
-              className="p-1.5 rounded-lg bg-rose-500/10 text-rose-500 hover:bg-rose-500/20 cursor-pointer transition-colors"
-              title="Delete backup"
-            >
-              <FaTrash className="text-[11px]" />
-            </button>
+            {can("backup-restore.delete") && (
+              <DeleteButton onClick={() => setDeleteTarget(rec)} />
+            )}
           </div>
         ),
       },
     ],
-    [openingId, handleOpenViewRestore]
+    [openingId, handleOpenViewRestore, can]
   );
 
   return (
@@ -246,7 +303,7 @@ const BackupHistoryPage: React.FC = () => {
                   Backup Ledger
                 </h2>
                 <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-card-2 text-ink-muted border border-line">
-                  {items.length}
+                  {total}
                 </span>
               </div>
               <p className="text-xs text-ink-subtle">
@@ -256,58 +313,108 @@ const BackupHistoryPage: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <select
-              value={scopeFilter}
-              onChange={(e) => setScopeFilter(e.target.value)}
-              className="px-3 py-1.5 rounded-xl border border-line bg-card-2 text-ink text-xs font-semibold focus:outline-none focus:border-teal-500"
-            >
-              <option value="">All Scopes</option>
-              <option value="FULL">Entire Project (FULL)</option>
-              <option value="FINANCIAL_YEAR">Financial Year</option>
-              <option value="SELECTIVE">Selective</option>
-            </select>
+            <SearchInput
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              placeholder="Search backups..."
+              autoFocus
+            />
 
-            <select
-              value={modeFilter}
-              onChange={(e) => setModeFilter(e.target.value)}
-              className="px-3 py-1.5 rounded-xl border border-line bg-card-2 text-ink text-xs font-semibold focus:outline-none focus:border-teal-500"
-            >
-              <option value="">All Modes</option>
-              <option value="MANUAL">Manual</option>
-              <option value="SCHEDULED">Scheduled</option>
-              <option value="PRE_RESTORE_SAFETY">Pre-Restore Safety</option>
-              <option value="FY_ROLLOVER">FY Rollover</option>
-            </select>
+            <div className="w-[185px]">
+              <SelectInput
+                name="scopeFilter"
+                value={scopeFilter}
+                hideLabel
+                noMargin
+                searchable={false}
+                defaultOptionLabel="All Scopes"
+                options={[
+                  { label: "Entire Project (FULL)", value: "FULL" },
+                  { label: "Financial Year", value: "FINANCIAL_YEAR" },
+                  { label: "Selective", value: "SELECTIVE" },
+                ]}
+                onChange={(e) => setScopeFilter(e.target.value)}
+              />
+            </div>
 
-            <button
-              type="button"
+            <div className="w-[180px]">
+              <SelectInput
+                name="modeFilter"
+                value={modeFilter}
+                hideLabel
+                noMargin
+                searchable={false}
+                defaultOptionLabel="All Modes"
+                options={[
+                  { label: "Manual", value: "MANUAL" },
+                  { label: "Scheduled", value: "SCHEDULED" },
+                  { label: "Pre-Restore Safety", value: "PRE_RESTORE_SAFETY" },
+                  { label: "FY Rollover", value: "FY_ROLLOVER" },
+                ]}
+                onChange={(e) => setModeFilter(e.target.value)}
+              />
+            </div>
+
+            <CustomButton
+              text="Refresh"
+              icon={FaSync}
+              variant="secondary"
               onClick={fetchBackups}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-card-2 border border-line text-ink-muted hover:text-ink text-xs font-bold cursor-pointer transition-colors"
-            >
-              <FaSync className={`text-[10px] ${loading ? "animate-spin text-teal-500" : ""}`} />
-              <span>Refresh</span>
-            </button>
+            />
           </div>
         </div>
 
         <DataTable
           columns={columns}
-          data={items}
+          data={filteredItems}
           rowKey={(rec) => rec.id}
           loading={loading}
           density="compact"
           emptyMessage="No backups recorded yet."
+          onLoadMore={loadMore}
+          loadingMore={loadingMore}
+          hasMore={hasMore}
         />
       </div>
 
       {/* Password Modal for Encrypted Backups */}
-      {passwordPromptRecord && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
-          <div className="w-full max-w-md rounded-2xl bg-card border border-line-soft p-5 shadow-2xl space-y-4">
-            <h3 className="text-base font-extrabold text-ink flex items-center gap-2">
-              <FaLock className="text-amber-500" />
-              Enter Backup Password
-            </h3>
+      <CommonModal
+        show={passwordPromptRecord !== null}
+        onHide={() => {
+          setPasswordPromptRecord(null);
+          setShowRestorePassword(false);
+        }}
+        maxWidth="md"
+        title={
+          <span className="flex items-center gap-2">
+            <FaLock className="text-amber-500" />
+            <span>Enter Backup Password</span>
+          </span>
+        }
+        footer={
+          <>
+            <CustomButton
+              text="Cancel"
+              variant="secondary"
+              onClick={() => {
+                setPasswordPromptRecord(null);
+                setShowRestorePassword(false);
+              }}
+            />
+            <CustomButton
+              text={openingId !== null ? "Decrypting..." : "Decrypt & View Restore"}
+              variant="primary"
+              disabled={!restorePassword.trim() || openingId !== null}
+              onClick={() =>
+                passwordPromptRecord &&
+                handleOpenViewRestore(passwordPromptRecord, restorePassword)
+              }
+            />
+          </>
+        }
+      >
+        {passwordPromptRecord && (
+          <div className="space-y-4">
             <p className="text-xs text-ink-subtle">
               Archive{" "}
               <span className="font-mono font-bold text-ink">
@@ -315,36 +422,33 @@ const BackupHistoryPage: React.FC = () => {
               </span>{" "}
               is protected with AES-256-GCM encryption.
             </p>
-            <input
-              type="password"
-              autoFocus
-              value={restorePassword}
-              onChange={(e) => setRestorePassword(e.target.value)}
-              placeholder="Backup decryption password..."
-              className="w-full px-3 py-2 rounded-xl border border-line bg-card-2 text-ink text-sm focus:outline-none focus:border-teal-500"
-            />
-            <div className="flex justify-end gap-2">
+            <div className="relative">
+              <input
+                type={showRestorePassword ? "text" : "password"}
+                autoFocus
+                value={restorePassword}
+                onChange={(e) => setRestorePassword(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && restorePassword.trim() && openingId === null) {
+                    handleOpenViewRestore(passwordPromptRecord, restorePassword);
+                  }
+                }}
+                placeholder="Backup decryption password..."
+                className="w-full px-3 py-2 pr-10 rounded-xl border border-line bg-card-2 text-ink text-sm focus:outline-none focus:border-teal-500"
+              />
               <button
                 type="button"
-                onClick={() => setPasswordPromptRecord(null)}
-                className="px-3.5 py-2 rounded-xl bg-card-2 border border-line text-ink-muted text-xs font-bold cursor-pointer"
+                tabIndex={-1}
+                onClick={() => setShowRestorePassword((v) => !v)}
+                aria-label={showRestorePassword ? "Hide password" : "Show password"}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-ink-subtle hover:text-ink p-1 cursor-pointer"
               >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={!restorePassword.trim() || openingId !== null}
-                onClick={() =>
-                  handleOpenViewRestore(passwordPromptRecord, restorePassword)
-                }
-                className="px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold cursor-pointer"
-              >
-                Decrypt & View Restore
+                {showRestorePassword ? <FaEyeSlash className="text-sm" /> : <FaEye className="text-sm" />}
               </button>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </CommonModal>
 
       <CommonConfirmModal
         isOpen={deleteTarget !== null}

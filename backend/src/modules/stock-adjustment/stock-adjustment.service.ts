@@ -3,6 +3,7 @@ import { ApiError } from "../../utils/ApiError";
 import { getIO } from "../../socket/socket";
 import Decimal from "decimal.js";
 import { logAudit } from "../../utils/auditLog.util";
+import { periodService } from "../accounts/period.service";
 
 export class StockAdjustmentService {
   static async getNextAdjustmentNumber(): Promise<string> {
@@ -24,6 +25,9 @@ export class StockAdjustmentService {
   }
   static async createStockAdjustment(data: any, userId: string) {
     const { items, adjustmentDate, adjustmentType, productionOrderId, ...adjustmentData } = data;
+    await periodService.assertDateIsOpen(
+      adjustmentDate ? new Date(adjustmentDate) : new Date()
+    );
 
     // Prevent duplicate PMI for same PO
     if (adjustmentType === "PRODUCTION_MATERIAL_ISSUE" && productionOrderId) {
@@ -338,6 +342,11 @@ export class StockAdjustmentService {
     const { items, adjustmentDate, ...adjustmentData } = data;
     const existing = await this.getStockAdjustmentById(id);
 
+    await periodService.assertDateIsOpen(existing.adjustmentDate);
+    if (adjustmentDate) {
+      await periodService.assertDateIsOpen(new Date(adjustmentDate));
+    }
+
     if (existing.status !== "DRAFT") {
       throw new ApiError(400, "Only DRAFT stock adjustments can be updated");
     }
@@ -516,6 +525,7 @@ export class StockAdjustmentService {
 
   static async deleteStockAdjustment(id: bigint | number | string, userId?: string) {
     const existing = await this.getStockAdjustmentById(id);
+    await periodService.assertDateIsOpen(existing.adjustmentDate);
     if (existing.status === "APPROVED") {
       throw new ApiError(400, "Cannot delete an approved stock adjustment");
     }

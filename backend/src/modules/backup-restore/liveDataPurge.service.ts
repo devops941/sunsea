@@ -24,6 +24,8 @@ export interface PurgePreviewResult {
     stockJournals: number;
     stockAdjustments: number;
     payrollRuns: number;
+    salesRepEntries: number;
+    telecallerLogs: number;
     auditLogs: number;
   };
   totalRecordsToDelete: number;
@@ -31,7 +33,7 @@ export interface PurgePreviewResult {
   mastersPreservedNote: string;
 }
 
-async function verifySuperAdminCredentials(userId: string, adminPassword: string) {
+export async function verifySuperAdminCredentials(userId: string, adminPassword: string) {
   if (!adminPassword) {
     throw new ApiError(400, "Super Admin password is required to delete live data.");
   }
@@ -51,7 +53,7 @@ async function verifySuperAdminCredentials(userId: string, adminPassword: string
     if (user) ok = await comparePassword(adminPassword, user.passwordHash);
   }
   if (!ok) {
-    throw new ApiError(401, "Super Admin password verification failed.");
+    throw new ApiError(400, "Super Admin password verification failed.");
   }
 }
 
@@ -86,29 +88,63 @@ export async function previewLiveDataPurge(input: {
       stockJournals,
       stockAdjustments,
       payrollRuns,
+      salesRepEntries,
+      telecallerLogs,
       auditLogs,
       bsLedgers,
     ] = await Promise.all([
       livePrisma.voucher.count({ where: { date: { lte: cutoffEnd } } }),
       livePrisma.salesInvoice.count({ where: { invoiceDate: { lte: cutoffEnd } } }),
       livePrisma.salesOrder.count({
-        where: { orderDate: { lte: cutoffEnd }, salesInvoices: { none: {} } },
+        where: {
+          orderDate: { lte: cutoffEnd },
+          salesInvoices: { none: {} },
+        },
       }),
       livePrisma.grnInvoice.count({ where: { grnDate: { lte: cutoffEnd } } }),
       livePrisma.purchaseOrder.count({
-        where: { poDate: { lte: cutoffEnd }, grnInvoices: { none: {} } },
+        where: {
+          poDate: { lte: cutoffEnd },
+          grnInvoices: { none: {} },
+        },
       }),
       livePrisma.salesReturn.count({ where: { returnDate: { lte: cutoffEnd } } }),
       livePrisma.purchaseReturn.count({ where: { returnDate: { lte: cutoffEnd } } }),
       livePrisma.expense.count({ where: { date: { lte: cutoffEnd } } }),
       livePrisma.pettyCashEntry.count({ where: { entryDate: { lte: cutoffEnd } } }),
-      livePrisma.productionOrder.count({ where: { orderDate: { lte: cutoffEnd } } }),
+      livePrisma.productionOrder.count({
+        where: {
+          orderDate: { lte: cutoffEnd },
+          goodsDispatchItems: { none: { dispatch: { dispatchDate: { gt: cutoffEnd } } } },
+          hourlyProductions: { none: { productionDate: { gt: cutoffEnd } } },
+          dailyProductionPlans: { none: { productionDate: { gt: cutoffEnd } } },
+          weeklyMachinePrograms: { none: { weekStartDate: { gt: cutoffEnd } } },
+          productionWastages: { none: { createdAt: { gt: cutoffEnd } } },
+          shiftRecords: { none: { recordedDate: { gt: cutoffEnd } } },
+          rawMaterialTransactions: { none: { txnDateTime: { gt: cutoffEnd } } },
+          finishedGoodsTransactions: { none: { txnDateTime: { gt: cutoffEnd } } },
+          stockAdjustments: { none: { adjustmentDate: { gt: cutoffEnd } } },
+        },
+      }),
       livePrisma.stockJournal.count({ where: { journalDate: { lte: cutoffEnd } } }),
       livePrisma.stockAdjustment.count({ where: { adjustmentDate: { lte: cutoffEnd } } }),
       livePrisma.payrollRun.count({ where: { createdAt: { lte: cutoffEnd } } }),
+      livePrisma.salesRepDailyEntry.count({
+        where: {
+          entryDate: { lte: cutoffEnd },
+          NOT: {
+            paymentMode: "CHEQUE",
+            status: { notIn: ["CHEQUE_HANDED_OVER", "CHEQUE_APPROVED", "CHEQUE_REJECTED"] },
+          },
+        },
+      }),
+      livePrisma.telecallerCallLog.count({ where: { calledAt: { lte: cutoffEnd } } }),
       livePrisma.auditLog.count({ where: { changedAt: { lte: cutoffEnd } } }),
       livePrisma.accountLedger.count({
-        where: { type: { in: ["ASSET", "LIABILITY", "EQUITY"] }, code: { not: "EQ-001" } },
+        where: {
+          type: { in: ["ASSET", "LIABILITY", "EQUITY"] },
+          code: { not: "EQ-001" },
+        },
       }),
     ]);
 
@@ -126,6 +162,8 @@ export async function previewLiveDataPurge(input: {
       stockJournals,
       stockAdjustments,
       payrollRuns,
+      salesRepEntries,
+      telecallerLogs,
       auditLogs,
     };
 
@@ -136,7 +174,7 @@ export async function previewLiveDataPurge(input: {
       totalRecordsToDelete: Object.values(counts).reduce((a, b) => a + b, 0),
       carriedForwardLedgersCount: bsLedgers,
       mastersPreservedNote:
-        "All Customers, Suppliers, Products, Raw Materials, Stores, Machines, Employees, Users, Roles & Backup History remain untouched. Net balances carry forward into Opening Balance vouchers.",
+        "All Customers, Suppliers, Products, Raw Materials, Stores, Machines, Employees, Sales Reps, Telecallers, Users, Roles, Pending Salary Advances & Backup History remain untouched. Net Balance Sheet & Profit/Loss balances carry forward into Opening Balance vouchers.",
     };
   }
 
@@ -155,6 +193,8 @@ export async function previewLiveDataPurge(input: {
     stockJournals,
     stockAdjustments,
     payrollRuns,
+    salesRepEntries,
+    telecallerLogs,
     auditLogs,
   ] = await Promise.all([
     livePrisma.voucher.count(),
@@ -170,6 +210,8 @@ export async function previewLiveDataPurge(input: {
     livePrisma.stockJournal.count(),
     livePrisma.stockAdjustment.count(),
     livePrisma.payrollRun.count(),
+    livePrisma.salesRepDailyEntry.count(),
+    livePrisma.telecallerCallLog.count(),
     livePrisma.auditLog.count(),
   ]);
 
@@ -187,6 +229,8 @@ export async function previewLiveDataPurge(input: {
     stockJournals,
     stockAdjustments,
     payrollRuns,
+    salesRepEntries,
+    telecallerLogs,
     auditLogs,
   };
 
@@ -283,13 +327,13 @@ export async function executeLiveDataPurge(input: {
  * Option A: Carry forward closing balances for ASSET/LIABILITY/EQUITY ledgers
  * (and Party opening balances) up to `cutoffEnd`, then safely delete transactions <= `cutoffEnd`.
  */
-async function purgeBeforeCutoffDate(cutoffEnd: Date) {
+export async function purgeBeforeCutoffDate(cutoffEnd: Date) {
   const nextOpeningDate = new Date(cutoffEnd.getTime() + 1000);
   const dateTag = cutoffEnd.toISOString().slice(0, 10).replace(/-/g, "");
 
   return livePrisma.$transaction(
     async (tx) => {
-      // 1. Ensure EQ-001 exists
+      // 1. Ensure EQ-001 (Opening Balance Equity) and RE-001 (Retained Earnings / P&L) exist
       let eqLedger = await tx.accountLedger.findUnique({ where: { code: "EQ-001" } });
       if (!eqLedger) {
         eqLedger = await tx.accountLedger.create({
@@ -298,6 +342,19 @@ async function purgeBeforeCutoffDate(cutoffEnd: Date) {
             name: "Opening Balance Equity",
             type: "EQUITY",
             group: "Equity",
+            isActive: true,
+          },
+        });
+      }
+
+      let reLedger = await tx.accountLedger.findUnique({ where: { code: "RE-001" } });
+      if (!reLedger) {
+        reLedger = await tx.accountLedger.create({
+          data: {
+            code: "RE-001",
+            name: "Retained Earnings / Profit & Loss A/c",
+            type: "EQUITY",
+            group: "Reserves & Surplus",
             isActive: true,
           },
         });
@@ -324,6 +381,23 @@ async function purgeBeforeCutoffDate(cutoffEnd: Date) {
       const balanceByLedgerId = new Map<number, number>(
         ledgerSums.map((r) => [r.ledgerId, Number(r.netBalance || 0)])
       );
+
+      // Compute Net Profit / Loss across all INCOME and EXPENSE ledgers <= cutoffEnd
+      // Credit > Debit (negative net) = Net Profit; Debit > Credit (positive net) = Net Loss
+      const pnlLedgers = await tx.accountLedger.findMany({
+        where: { type: { in: ["INCOME", "EXPENSE"] } },
+        select: { id: true },
+      });
+      const netPnL = pnlLedgers.reduce(
+        (sum, l) => sum + (balanceByLedgerId.get(l.id) || 0),
+        0
+      );
+      if (Math.abs(netPnL) >= 0.01) {
+        balanceByLedgerId.set(
+          reLedger.id,
+          (balanceByLedgerId.get(reLedger.id) || 0) + netPnL
+        );
+      }
 
       const bsLedgers = await tx.accountLedger.findMany({
         where: {
@@ -382,17 +456,26 @@ async function purgeBeforeCutoffDate(cutoffEnd: Date) {
         ? await tx.grnInvoice.deleteMany({ where: { id: { in: delGrnInvoiceIds } } })
         : { count: 0 };
 
-      // Clear self-FK before deleting uninvoiced orders <= cutoffEnd
+      // Clear self-FK before deleting uninvoiced sales orders & purchase orders <= cutoffEnd
       await tx.salesOrder.updateMany({
-        where: { orderDate: { lte: cutoffEnd }, salesInvoices: { none: {} } },
+        where: {
+          orderDate: { lte: cutoffEnd },
+          salesInvoices: { none: {} },
+        },
         data: { sourceSalesOrderId: null },
       });
       const deletedSalesOrders = await tx.salesOrder.deleteMany({
-        where: { orderDate: { lte: cutoffEnd }, salesInvoices: { none: {} } },
+        where: {
+          orderDate: { lte: cutoffEnd },
+          salesInvoices: { none: {} },
+        },
       });
 
       const deletedPurchaseOrders = await tx.purchaseOrder.deleteMany({
-        where: { poDate: { lte: cutoffEnd }, grnInvoices: { none: {} } },
+        where: {
+          poDate: { lte: cutoffEnd },
+          grnInvoices: { none: {} },
+        },
       });
 
       // Production & Stock children dated <= cutoffEnd
@@ -406,8 +489,8 @@ async function purgeBeforeCutoffDate(cutoffEnd: Date) {
       await tx.rawMaterialTransaction.deleteMany({ where: { txnDateTime: { lte: cutoffEnd } } });
       await tx.eodStockSnapshot.deleteMany({ where: { snapshotDate: { lte: cutoffEnd } } });
       await tx.machineOeeSnapshot.deleteMany({ where: { productionDate: { lte: cutoffEnd } } });
-      await tx.stockJournal.deleteMany({ where: { journalDate: { lte: cutoffEnd } } });
-      await tx.stockAdjustment.deleteMany({ where: { adjustmentDate: { lte: cutoffEnd } } });
+      const deletedStockJournals = await tx.stockJournal.deleteMany({ where: { journalDate: { lte: cutoffEnd } } });
+      const deletedStockAdjustments = await tx.stockAdjustment.deleteMany({ where: { adjustmentDate: { lte: cutoffEnd } } });
 
       const deletedProductionOrders = await tx.productionOrder.deleteMany({
         where: {
@@ -437,13 +520,66 @@ async function purgeBeforeCutoffDate(cutoffEnd: Date) {
       const deletedPayrollRuns = await tx.payrollRun.deleteMany({
         where: { createdAt: { lte: cutoffEnd }, results: { none: {} } },
       });
-      await tx.salaryAdvance.deleteMany({ where: { disbursedDate: { lte: cutoffEnd } } });
+      // Preserve unrecovered PENDING / PARTIAL employee salary advances for next FY payroll deductions
+      await tx.salaryAdvance.deleteMany({
+        where: {
+          disbursedDate: { lte: cutoffEnd },
+          status: { notIn: ["PENDING", "PARTIAL"] },
+        },
+      });
       await tx.attendanceRecord.deleteMany({
         where: { date: { lte: cutoffEnd.toISOString().slice(0, 10) } },
       });
-      await tx.salesRepDailyEntry.deleteMany({ where: { entryDate: { lte: cutoffEnd } } });
-      await tx.telecallerFollowUp.deleteMany({ where: { createdAt: { lte: cutoffEnd } } });
-      await tx.telecallerCallLog.deleteMany({ where: { calledAt: { lte: cutoffEnd } } });
+      // Identify Sales Reps with un-transferred Cash/UPI In-Hand balances so their UPI breakdown stays accurate
+      const salesReps = await tx.salesRep.findMany({
+        select: { id: true, repCode: true },
+      });
+      const repLedgerByCode = new Map(
+        bsLedgers
+          .filter((l) => l.code.toUpperCase().startsWith("REP-"))
+          .map((l) => [l.code.toUpperCase(), l.id])
+      );
+      const repsWithOpenInHandIds = salesReps
+        .filter((rep) => {
+          const lid = repLedgerByCode.get(`REP-${rep.repCode.toUpperCase()}`);
+          return lid ? (balanceByLedgerId.get(lid) || 0) > 0.01 : false;
+        })
+        .map((rep) => rep.id);
+
+      const deletedSalesRepEntries = await tx.salesRepDailyEntry.deleteMany({
+        where: {
+          entryDate: { lte: cutoffEnd },
+          // Preserve pending / un-handed-over cheques for next FY
+          NOT: {
+            paymentMode: "CHEQUE",
+            status: { notIn: ["CHEQUE_HANDED_OVER", "CHEQUE_APPROVED", "CHEQUE_REJECTED"] },
+          },
+          // Preserve UPI entries for reps who still have un-transferred In-Hand balance
+          ...(repsWithOpenInHandIds.length > 0
+            ? {
+                AND: [
+                  {
+                    NOT: {
+                      paymentMode: "UPI",
+                      salesRepId: { in: repsWithOpenInHandIds },
+                    },
+                  },
+                ],
+              }
+            : {}),
+        },
+      });
+      await tx.telecallerFollowUp.deleteMany({
+        where: {
+          OR: [
+            { scheduledAt: { lte: cutoffEnd } },
+            { createdAt: { lte: cutoffEnd } },
+          ],
+        },
+      });
+      const deletedTelecallerLogs = await tx.telecallerCallLog.deleteMany({
+        where: { calledAt: { lte: cutoffEnd } },
+      });
       const deletedAuditLogs = await tx.auditLog.deleteMany({
         where: { changedAt: { lte: cutoffEnd } },
       });
@@ -498,9 +634,15 @@ async function purgeBeforeCutoffDate(cutoffEnd: Date) {
           where: { refDocType, refDocId },
         });
 
+        const rawVoucherNo = `JV-OP-${ledger.code}-${dateTag}`;
+        const safeVoucherNo =
+          rawVoucherNo.length <= 30
+            ? rawVoucherNo
+            : `JV-OP-${ledger.code.slice(0, Math.max(1, 30 - 16 - String(ledger.id).length))}-${ledger.id}-${dateTag}`.slice(0, 30);
+
         await tx.voucher.create({
           data: {
-            voucherNo: `JV-OP-${ledger.code}-${dateTag}`.slice(0, 30),
+            voucherNo: safeVoucherNo,
             type: VoucherType.JOURNAL,
             date: nextOpeningDate,
             narration: `Closing balance carried forward as on ${cutoffEnd.toISOString().slice(0, 10)} (${ledger.name})`,
@@ -539,7 +681,11 @@ async function purgeBeforeCutoffDate(cutoffEnd: Date) {
           expenses: deletedExpenses.count,
           pettyCashEntries: deletedPettyCash.count,
           productionOrders: deletedProductionOrders.count,
+          stockJournals: deletedStockJournals.count,
+          stockAdjustments: deletedStockAdjustments.count,
           payrollRuns: deletedPayrollRuns.count,
+          salesRepEntries: deletedSalesRepEntries.count,
+          telecallerLogs: deletedTelecallerLogs.count,
           auditLogs: deletedAuditLogs.count,
         },
         carriedForwardLedgersCount: carriedForwardCount,
@@ -575,8 +721,8 @@ async function purgeAllLiveTransactions(resetStockBalances: boolean) {
       await tx.rawMaterialTransaction.deleteMany({});
       await tx.eodStockSnapshot.deleteMany({});
       await tx.machineOeeSnapshot.deleteMany({});
-      await tx.stockJournal.deleteMany({});
-      await tx.stockAdjustment.deleteMany({});
+      const deletedStockJournals = await tx.stockJournal.deleteMany({});
+      const deletedStockAdjustments = await tx.stockAdjustment.deleteMany({});
       const deletedProductionOrders = await tx.productionOrder.deleteMany({});
 
       const deletedExpenses = await tx.expense.deleteMany({});
@@ -585,9 +731,9 @@ async function purgeAllLiveTransactions(resetStockBalances: boolean) {
       const deletedPayrollRuns = await tx.payrollRun.deleteMany({});
       await tx.salaryAdvance.deleteMany({});
       await tx.attendanceRecord.deleteMany({});
-      await tx.salesRepDailyEntry.deleteMany({});
+      const deletedSalesRepEntries = await tx.salesRepDailyEntry.deleteMany({});
       await tx.telecallerFollowUp.deleteMany({});
-      await tx.telecallerCallLog.deleteMany({});
+      const deletedTelecallerLogs = await tx.telecallerCallLog.deleteMany({});
       const deletedVouchers = await tx.voucher.deleteMany({});
       const deletedAuditLogs = await tx.auditLog.deleteMany({});
 
@@ -631,7 +777,11 @@ async function purgeAllLiveTransactions(resetStockBalances: boolean) {
           expenses: deletedExpenses.count,
           pettyCashEntries: deletedPettyCash.count,
           productionOrders: deletedProductionOrders.count,
+          stockJournals: deletedStockJournals.count,
+          stockAdjustments: deletedStockAdjustments.count,
           payrollRuns: deletedPayrollRuns.count,
+          salesRepEntries: deletedSalesRepEntries.count,
+          telecallerLogs: deletedTelecallerLogs.count,
           auditLogs: deletedAuditLogs.count,
         },
         carriedForwardLedgersCount: 0,
