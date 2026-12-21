@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { FaBars, FaUser, FaSignOutAlt, FaChevronDown } from 'react-icons/fa';
 import ThemeToggle from './ThemeToggle';
-import LiveBadge from '../ui/LiveBadge/LiveBadge';
+import RestoreViewHeaderControl from './RestoreViewHeaderControl';
 import { useDispatch } from 'react-redux';
 import { useNavigate } from 'react-router-dom';
 import { logoutUser } from '../../features/auth/authSlice';
@@ -113,10 +113,10 @@ const TopNavbar: React.FC<NavbarProps> = ({
         </button>
       </div>
 
-      {/* ── Right Section: Live status, Theme switch & User Profile Card ── */}
+      {/* ── Right Section: Live status / Restore Exit, Theme switch & User Profile Card ── */}
       <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
-        {/* Live Status Indicator */}
-        <LiveBadge size="xs" />
+        {/* Live Status or Active Restore View Indicator + Exit Button */}
+        <RestoreViewHeaderControl compact />
 
         {/* Theme Toggle Button */}
         <ThemeToggle className="!w-8 !h-8 !rounded-full bg-slate-100 border border-slate-200 hover:bg-slate-200/80 text-slate-700 dark:bg-slate-800/80 dark:border-slate-700/60 dark:hover:bg-slate-700 dark:text-white shadow-xs shrink-0" />

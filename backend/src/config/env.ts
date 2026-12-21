@@ -53,6 +53,15 @@ const envSchema = z.object({
     .optional()
     .transform((v) => path.resolve(v && v.trim() ? v.trim() : path.resolve(process.cwd(), "uploads"))),
 
+  // Root directory for locally stored backup archives and uploaded restore bundles.
+  BACKUP_DIR: z
+    .string()
+    .optional()
+    .transform((v) => path.resolve(v && v.trim() ? v.trim() : path.resolve(process.cwd(), "backups"))),
+
+  // Optional HMAC secret for signing .sunsea backup archives (falls back to JWT_ACCESS_SECRET).
+  BACKUP_HMAC_SECRET: z.string().optional(),
+
   // Max concurrent active sessions per user/admin. When exceeded, the OLDEST
   // session is deleted — so a low value kicks earlier devices out. Default 100
   // is high enough that team-testing with shared admin accounts won't evict

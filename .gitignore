@@ -81,6 +81,8 @@ out/
 # Production build
 build/
 dist/
+mobile/
+
 
 # Vercel
 .vercel
@@ -147,6 +149,9 @@ temp/
 .cache/
 
 # Command & AI Tools
+# Excel exports
+*.xlsx
+
 Command 
 .claude/
 .agent/ 

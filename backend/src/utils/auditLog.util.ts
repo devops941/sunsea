@@ -1,4 +1,4 @@
-import { prisma } from "../config/prisma";
+import { livePrisma } from "../config/prisma";
 import { AuditAction } from "@prisma/client";
 import { serializeBigInt } from "./serializeBigInt";
 
@@ -32,7 +32,7 @@ export async function logAudit(
     }
   }
 
-  return prisma.auditLog.create({
+  return livePrisma.auditLog.create({
     data: {
       entityName,
       entityId,

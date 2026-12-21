@@ -2,6 +2,7 @@ import React, { createContext, useContext, useEffect, useState } from "react";
 import { io, Socket } from "socket.io-client";
 import AccountsRealtimeSync from "./AccountsRealtimeSync";
 import AccountsPrefetcher from "./AccountsPrefetcher";
+import { getActiveRestoreId } from "../utils/restoreViewContext";
 
 interface SocketContextType {
   socket: Socket | null;
@@ -22,8 +23,15 @@ interface SocketProviderProps {
 export const SocketProvider: React.FC<SocketProviderProps> = ({ children }) => {
   const [socket, setSocket] = useState<Socket | null>(null);
   const [isConnected, setIsConnected] = useState(false);
+  const isRestoreMode = Boolean(getActiveRestoreId());
 
   useEffect(() => {
+    // Do not connect live mutation sockets while browsing an isolated Restore View
+    if (isRestoreMode) {
+      setSocket(null);
+      setIsConnected(false);
+      return;
+    }
     // Base URL without the /api path (e.g. http://localhost:5000). A relative VITE_API_URL
     // ("/api", used by server installs) means the backend is same-origin behind nginx, so the
     // page works from any address it is opened at (LAN IP, public IP behind NAT, domain).
@@ -90,17 +98,12 @@ export const SocketProvider: React.FC<SocketProviderProps> = ({ children }) => {
     return () => {
       socketInstance.disconnect();
     };
-  }, []);
+  }, [isRestoreMode]);
 
   return (
     <SocketContext.Provider value={{ socket, isConnected }}>
-      {/* Global accounts cache invalidator — active regardless of which page is
-          mounted, so a save on any page instantly makes every other accounts
-          page's cache stale. Next visit fetches fresh data with no flicker. */}
-      <AccountsRealtimeSync />
-      {/* One-shot cache warmer for every accounts list/report page. Fires
-          after login so navigating to any /accounts route is a cache HIT. */}
-      <AccountsPrefetcher />
+      {!isRestoreMode && <AccountsRealtimeSync />}
+      {!isRestoreMode && <AccountsPrefetcher />}
       {children}
     </SocketContext.Provider>
   );

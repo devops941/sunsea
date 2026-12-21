@@ -269,6 +269,16 @@ const BonusCalculationPage = lazy(() => import("../modules/payroll/pages/BonusCa
 
 const RecordAuditHistoryPage = lazy(() => import("../pages/RecordAuditHistoryPage"));
 
+// ===========================================================================
+// BACKUP & RESTORE
+// ===========================================================================
+const BackupSchedulesPage = lazy(() => import("../modules/backup-restore/pages/BackupSchedulesPage"));
+const BackupHistoryPage = lazy(() => import("../modules/backup-restore/pages/BackupHistoryPage"));
+const UploadBackupPage = lazy(() => import("../modules/backup-restore/pages/UploadBackupPage"));
+const RestoreBackupPage = lazy(() => import("../modules/backup-restore/pages/RestoreBackupPage"));
+const RestoreHistoryVerifyPage = lazy(() => import("../modules/backup-restore/pages/RestoreHistoryVerifyPage"));
+const ClearLiveDataPage = lazy(() => import("../modules/backup-restore/pages/ClearLiveDataPage"));
+
 const LoadingFallback = () => <CommonLoader text="Loading..." />;
 
 
@@ -554,6 +564,20 @@ const AppRoutes = () => {
             {/* ================================================================= */}
             {/* FULL-WIDTH PAGES (forms, detail views, dashboards)                */}
             {/* ================================================================= */}
+
+            {/* ---------- Backup & Restore ---------- */}
+            <Route element={<ProtectedRoute permission="backup-restore.view" />}>
+              <Route path="/backup-restore/backups" element={<BackupSchedulesPage />} />
+              <Route path="/backup-restore/history" element={<BackupHistoryPage />} />
+              <Route path="/backup-restore/restores" element={<RestoreHistoryVerifyPage />} />
+            </Route>
+            <Route element={<ProtectedRoute permission="backup-restore.restore" />}>
+              <Route path="/backup-restore/upload" element={<UploadBackupPage />} />
+              <Route path="/backup-restore/restore" element={<RestoreBackupPage />} />
+            </Route>
+            <Route element={<ProtectedRoute permission="backup-restore.delete" />}>
+              <Route path="/backup-restore/clear-live" element={<ClearLiveDataPage />} />
+            </Route>
 
             {/* ---------- Accounts Voucher Add Pages + Bank Statement ---------- */}
             <Route element={<ProtectedRoute permissionAny={["vouchers.view", "accounts.view"]} />}>

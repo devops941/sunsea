@@ -8,7 +8,7 @@ import jwt from "jsonwebtoken";
 import { ApiError } from "../utils/ApiError";
 import { env } from "../config/env";
 import { JwtPayload } from "../types/auth.types";
-import { prisma } from "../config/prisma";
+import { livePrisma } from "../config/prisma";
 
 export const authMiddleware = async (
   req: Request,
@@ -74,7 +74,7 @@ export const authMiddleware = async (
     const isAdmin = decoded.userId.startsWith("admin_");
     
     // Verify the specific session is still active
-    const session = await prisma.userSession.findFirst({
+    const session = await livePrisma.userSession.findFirst({
       where: {
         id: decoded.sessionId,
         ...(isAdmin 
@@ -95,7 +95,7 @@ export const authMiddleware = async (
     // Verify user/admin account is still active
     if (isAdmin) {
       const adminId = BigInt(decoded.userId.replace("admin_", ""));
-      const admin = await prisma.admin.findUnique({
+      const admin = await livePrisma.admin.findUnique({
         where: { id: adminId },
         select: { status: true }
       });
@@ -103,7 +103,7 @@ export const authMiddleware = async (
         return next(new ApiError(401, "Admin account is suspended or inactive"));
       }
     } else {
-      const user = await prisma.user.findUnique({
+      const user = await livePrisma.user.findUnique({
         where: { userId: decoded.userId },
         select: { status: true, roleId: true }
       });
@@ -113,7 +113,7 @@ export const authMiddleware = async (
       }
 
       if (user.roleId) {
-        const rolePermissions = await prisma.rolePermission.findMany({
+        const rolePermissions = await livePrisma.rolePermission.findMany({
           where: { roleId: user.roleId },
           select: { permission: { select: { key: true } } }
         });

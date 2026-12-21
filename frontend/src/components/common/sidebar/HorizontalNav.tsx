@@ -8,7 +8,7 @@ import { FaChevronDown, FaChevronRight } from "react-icons/fa";
 import { FiLogOut, FiUser } from "react-icons/fi";
 import CommonConfirmModal from "../../../components/ui/CommonConfirmModal/CommonConfirmModal";
 import ThemeToggle from "../ThemeToggle";
-import LiveBadge from "../../../components/ui/LiveBadge/LiveBadge";
+import RestoreViewHeaderControl from "../RestoreViewHeaderControl";
 import { SHORTCUTS } from "../../../config/shortcuts";
 import { getImageUrl } from "../../../utils/ImageUrls";
 
@@ -1064,10 +1064,10 @@ const HorizontalNav = () => {
         </ul>
       </div>
 
-      {/* ── RIGHT: Live status, Theme switch & User Profile Card ── */}
+      {/* ── RIGHT: Live status / Restore Exit, Theme switch & User Profile Card ── */}
       <div className="flex items-center gap-2.5 pl-3 shrink-0">
-        {/* Live Status Indicator */}
-        <LiveBadge size="xs" />
+        {/* Live Status or Active Restore View Indicator + Exit Restore View Button */}
+        <RestoreViewHeaderControl />
 
         {/* Theme Toggle Button */}
         <ThemeToggle className="!w-8 !h-8 !rounded-full bg-slate-100 border border-slate-200 hover:bg-slate-200/80 text-slate-700 dark:bg-slate-800/80 dark:border-slate-700/60 dark:hover:bg-slate-700 dark:text-white shadow-xs" />

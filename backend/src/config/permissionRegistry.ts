@@ -42,6 +42,7 @@ export const PERMISSION_REGISTRY: ModulePermission[] = [
   { module: "whatsapp",          actions: ["view","edit"],                   description: "WhatsApp Settings" },
   { module: "email-config",      actions: ["view","edit"],                   description: "Email Config" },
   { module: "invoice-settings",  actions: ["view","edit"],                   description: "Invoice Settings" },
+  { module: "backup-restore",    actions: ["view","create","restore","delete","export"], description: "Backup & Restore" },
 
   // ── HR & Organization ───────────────────────────────────────────────────────
   { module: "employees",              actions: ["view","create","edit","delete","export"], description: "Employees" },

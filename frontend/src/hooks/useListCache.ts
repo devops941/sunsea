@@ -15,10 +15,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Socket } from "socket.io-client";
 import { useSocket } from "../providers/SocketProvider";
+import { getActiveRestoreId } from "../utils/restoreViewContext";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-const SESSION_PREFIX = "ulc:";
+const SESSION_PREFIX = `ulc:${getActiveRestoreId() || "live"}:`;
 
 interface CacheEntry<T> {
   data: T[];

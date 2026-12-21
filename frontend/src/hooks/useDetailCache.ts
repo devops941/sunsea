@@ -17,10 +17,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Socket } from "socket.io-client";
 import { useSocket } from "../providers/SocketProvider";
+import { getActiveRestoreId } from "../utils/restoreViewContext";
 
 // ─── Internal cache store ─────────────────────────────────────────────────────
 
-const SESSION_PREFIX = "udc:";
+const SESSION_PREFIX = `udc:${getActiveRestoreId() || "live"}:`;
 
 interface DetailCacheEntry<T> {
   data: T;

@@ -58,6 +58,7 @@ import categoryRoutes from "../modules/category/category.routes";
 import auditRoutes from "../modules/audit/audit.routes";
 import salesRepRoutes from "../modules/sales-rep/sales-rep.routes";
 import telecallerRoutes from "../modules/telecaller/telecaller.routes";
+import backupRestoreRoutes from "../modules/backup-restore/backupRestore.routes";
 
 const router = Router();
 
@@ -126,6 +127,7 @@ router.use("/categories", categoryRoutes);
 router.use("/audit-logs", auditRoutes);
 router.use("/sales-reps", salesRepRoutes);
 router.use("/telecallers", telecallerRoutes);
+router.use("/backup-restore", backupRestoreRoutes);
 
 router.get("/", (req, res) => {
     res.status(200).json({
