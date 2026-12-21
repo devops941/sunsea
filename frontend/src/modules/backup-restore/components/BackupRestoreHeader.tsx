@@ -13,6 +13,7 @@ import {
   FaSync,
 } from "react-icons/fa";
 import { usePermission } from "../../../hooks/usePermission";
+import { useSocketSync } from "../../../hooks/useSocketSync";
 import backupRestoreService from "../../../services/backupRestoreService";
 
 const TABS = [
@@ -128,6 +129,10 @@ const BackupRestoreHeader: React.FC<Props> = ({
     window.addEventListener("backup-restore:refresh", handler);
     return () => window.removeEventListener("backup-restore:refresh", handler);
   }, [loadStats]);
+
+  useSocketSync("backupRestore", undefined, loadStats);
+  useSocketSync("backupSchedule", undefined, loadStats);
+  useSocketSync("restoreSession", undefined, loadStats);
 
   const statCards = [
     {
@@ -270,7 +275,7 @@ const BackupRestoreHeader: React.FC<Props> = ({
         })}
       </div>
 
-      {/* Segmented Navigation Pill Strip (PayrollDashboard Style) */}
+      {/* Segmented Navigation Pill Strip (PayrollDashboard Style) — hidden per request
       <div className="bg-card border border-line-soft p-1.5 rounded-2xl flex flex-wrap items-center gap-1.5 shadow-xs">
         {TABS.filter((t) => !t.permission || can(t.permission)).map((tab) => {
           const Icon = tab.icon;
@@ -296,6 +301,7 @@ const BackupRestoreHeader: React.FC<Props> = ({
           );
         })}
       </div>
+      */}
     </div>
   );
 };

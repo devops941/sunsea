@@ -3,6 +3,7 @@ import { Prisma, VoucherType } from "@prisma/client";
 import { ApiError } from "../../utils/ApiError";
 import { CreatePettyCashInput, GetPettyCashQueryInput } from "./petty-cash.types";
 import { accountsService } from "../accounts/accounts.service";
+import { periodService } from "../accounts/period.service";
 
 class PettyCashService {
   private generateEntryNo(): string {
@@ -117,6 +118,7 @@ class PettyCashService {
   async createEntry(data: CreatePettyCashInput, createdBy?: string) {
     const entryNo = this.generateEntryNo();
     const entryDate = data.entryDate ? new Date(data.entryDate) : new Date();
+    await periodService.assertDateIsOpen(entryDate, data.companyId);
 
     const entry = await prisma.pettyCashEntry.create({
       data: {

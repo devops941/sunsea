@@ -5,6 +5,9 @@
     "build": "tsc",
     "start": "node server.js",
     "vercel-build": "tsc",
+    "db:reset": "ts-node src/scripts/fullResetDatabase.ts",
+    "seed:demo1": "ts-node src/scripts/seedDemo1.ts",
+    "seed:demo2": "ts-node src/scripts/seedDemo2.ts",
     "test": "echo \"No tests configured\""
   },
   "dependencies": {

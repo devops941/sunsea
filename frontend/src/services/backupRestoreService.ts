@@ -48,6 +48,19 @@ export interface BackupScheduleItem {
   createdAt: string;
 }
 
+export interface ServerArchiveFile {
+  folder: "archives" | "safety";
+  fileName: string;
+  serverPath: string;
+  sizeBytes: number;
+  modifiedAt: string;
+  backupRecordId?: string;
+  backupCode?: string;
+  scope?: string;
+  mode?: string;
+  encrypted?: boolean;
+}
+
 export interface RestoreSessionInfo {
   id: string;
   restoreId: string;
@@ -135,6 +148,8 @@ export interface PurgePreviewResult {
     stockJournals: number;
     stockAdjustments: number;
     payrollRuns: number;
+    salesRepEntries?: number;
+    telecallerLogs?: number;
     auditLogs: number;
   };
   totalRecordsToDelete: number;
@@ -207,7 +222,7 @@ const backupRestoreService = {
     document.body.appendChild(link);
     link.click();
     link.remove();
-    window.URL.revokeObjectURL(url);
+    setTimeout(() => window.URL.revokeObjectURL(url), 10000);
   },
 
   async deleteBackup(id: string): Promise<void> {
@@ -234,7 +249,7 @@ const backupRestoreService = {
     document.body.appendChild(link);
     link.click();
     link.remove();
-    window.URL.revokeObjectURL(url);
+    setTimeout(() => window.URL.revokeObjectURL(url), 10000);
   },
 
   /**
@@ -306,6 +321,15 @@ const backupRestoreService = {
     return res.data.data;
   },
 
+  async listServerFiles(
+    folder?: "archives" | "safety"
+  ): Promise<ServerArchiveFile[]> {
+    const res = await apiClient.get("/backup-restore/server-files", {
+      params: folder ? { folder } : undefined,
+    });
+    return res.data.data?.items || [];
+  },
+
   async startViewRestore(payload: {
     backupRecordId?: string;
     uploadedPath?: string;
@@ -329,7 +353,9 @@ const backupRestoreService = {
     notes?: string;
   }): Promise<{
     session: RestoreSessionInfo;
+    safetyBackupId?: string;
     safetyBackupCode: string;
+    safetyBackupFileName?: string;
     restoredUploadCount: number;
   }> {
     const res = await apiClient.post("/backup-restore/restores/full", payload, {
@@ -371,10 +397,22 @@ const backupRestoreService = {
     nextEndDate: string;
     password?: string;
     forceOnWarnings?: boolean;
+    clearClosedFyTransactions?: boolean;
+    adminPassword?: string;
   }) {
     const res = await apiClient.post("/backup-restore/fy-rollover", payload, {
       timeout: 180000,
     });
+    return res.data.data;
+  },
+
+  async closeAccountingPeriod(id: number) {
+    const res = await apiClient.post(`/backup-restore/periods/${id}/close`, {});
+    return res.data.data;
+  },
+
+  async reopenAccountingPeriod(id: number, reason?: string) {
+    const res = await apiClient.post(`/backup-restore/periods/${id}/reopen`, { reason });
     return res.data.data;
   },
 

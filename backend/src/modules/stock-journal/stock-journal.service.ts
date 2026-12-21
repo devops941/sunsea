@@ -1,5 +1,6 @@
 import { prisma } from "../../config/prisma";
 import { ApiError } from "../../utils/ApiError";
+import { periodService } from "../accounts/period.service";
 
 function normalizeUom(u?: string | null): string {
   const s = String(u || "").trim().toLowerCase();
@@ -352,6 +353,7 @@ class StockJournalService {
     const now = new Date();
     const journalNo = data.journalNo?.trim() || (await this.getNextNumber(companyId));
     const journalDate = new Date(`${data.journalDate}T00:00:00.000Z`);
+    await periodService.assertDateIsOpen(journalDate, companyId);
 
     return prisma.$transaction(async (tx) => {
       const preparedItems = (data.items || []).map((it: any) => {
@@ -403,6 +405,10 @@ class StockJournalService {
       include: { items: true },
     });
     if (!existing) throw new ApiError(404, "Stock Journal not found");
+    await periodService.assertDateIsOpen(existing.journalDate, companyId);
+    if (data.journalDate) {
+      await periodService.assertDateIsOpen(new Date(`${data.journalDate}T00:00:00.000Z`), companyId);
+    }
     if (existing.status !== "DRAFT") {
       throw new ApiError(400, "Only DRAFT stock journals can be edited");
     }
@@ -463,6 +469,7 @@ class StockJournalService {
       include: { items: true },
     });
     if (!existing) throw new ApiError(404, "Stock Journal not found");
+    await periodService.assertDateIsOpen(existing.journalDate, companyId);
     if (existing.status !== "DRAFT") {
       throw new ApiError(400, "Only DRAFT stock journals can be posted");
     }
@@ -496,6 +503,7 @@ class StockJournalService {
       include: { items: true },
     });
     if (!existing) throw new ApiError(404, "Stock Journal not found");
+    await periodService.assertDateIsOpen(existing.journalDate, companyId);
     if (existing.status === "CANCELLED") {
       throw new ApiError(400, "Stock Journal is already cancelled");
     }
@@ -531,6 +539,7 @@ class StockJournalService {
       include: { items: true },
     });
     if (!existing) throw new ApiError(404, "Stock Journal not found");
+    await periodService.assertDateIsOpen(existing.journalDate, companyId);
 
     return prisma.$transaction(async (tx) => {
       if (existing.status === "POSTED") {

@@ -8,6 +8,16 @@ import { inspectSunseaArchive } from "./backupArchive.util";
 import { backupRestoreService, getUploadStagingDir } from "./backupRestore.service";
 import { executeLiveDataPurge, previewLiveDataPurge } from "./liveDataPurge.service";
 
+function emitBackupEvent(event: string, payload?: any) {
+  try {
+    const { getIO } = require("../../socket/socket");
+    const io = getIO();
+    io.emit(event, payload || { timestamp: Date.now() });
+  } catch {
+    // Ignore if socket server is not initialized
+  }
+}
+
 class BackupRestoreController {
   createBackup = asyncHandler(async (req: Request, res: Response) => {
     const user = req.user;
@@ -33,11 +43,14 @@ class BackupRestoreController {
       userName: user?.email || user?.userId || "Admin",
     });
 
+    const payload = {
+      ...created,
+      sizeBytes: created.sizeBytes.toString(),
+    };
+    emitBackupEvent("backupRestore:created", payload);
+
     return res.status(201).json(
-      new ApiResponse("Backup created successfully", {
-        ...created,
-        sizeBytes: created.sizeBytes.toString(),
-      })
+      new ApiResponse("Backup created successfully", payload)
     );
   });
 
@@ -73,6 +86,7 @@ class BackupRestoreController {
       id,
       req.user?.userId
     );
+    emitBackupEvent("backupRestore:deleted", { id });
     return res
       .status(200)
       .json(new ApiResponse("Backup record deleted", result));
@@ -95,6 +109,16 @@ class BackupRestoreController {
       `attachment; filename="${file.fileName}"`
     );
     return res.status(200).send(file.content);
+  });
+
+  listServerFiles = asyncHandler(async (req: Request, res: Response) => {
+    const rawFolder = req.query.folder as string | undefined;
+    const folder =
+      rawFolder === "archives" || rawFolder === "safety" ? rawFolder : undefined;
+    const files = await backupRestoreService.listServerArchiveFiles(folder);
+    return res
+      .status(200)
+      .json(new ApiResponse("Server backup files fetched", { items: files }));
   });
 
   // ── Direct upload (multipart single file) ──────────────────────────────────
@@ -175,6 +199,7 @@ class BackupRestoreController {
       userId: req.user?.userId,
       userName: req.user?.email || req.user?.userId || "Admin",
     });
+    emitBackupEvent("restoreSession:created", session);
     return res.status(201).json(
       new ApiResponse(
         "Isolated View Restore ready. Opening in Read-Only mode.",
@@ -205,6 +230,8 @@ class BackupRestoreController {
       userId: req.user?.userId || "",
       userName: req.user?.email || req.user?.userId || "Super Admin",
     });
+    emitBackupEvent("restoreSession:created", result);
+    emitBackupEvent("backupRestore:updated", { source: "fullRestore" });
 
     return res.status(200).json(
       new ApiResponse(
@@ -236,6 +263,10 @@ class BackupRestoreController {
     const updated = await backupRestoreService.cleanupRestoreSession(restoreId, {
       deleteData,
       userId: req.user?.userId,
+    });
+    emitBackupEvent(deleteData ? "restoreSession:deleted" : "restoreSession:updated", {
+      restoreId,
+      deleteData,
     });
     return res
       .status(200)
@@ -273,6 +304,8 @@ class BackupRestoreController {
       nextEndDate,
       password,
       forceOnWarnings,
+      clearClosedFyTransactions,
+      adminPassword,
     } = req.body || {};
 
     const result = await backupRestoreService.rolloverFinancialYear({
@@ -283,13 +316,41 @@ class BackupRestoreController {
       nextEndDate,
       password,
       forceOnWarnings: Boolean(forceOnWarnings),
+      clearClosedFyTransactions: Boolean(clearClosedFyTransactions),
+      adminPassword,
       userId: req.user?.userId || "",
       userName: req.user?.email || req.user?.userId || "Super Admin",
     });
 
+    emitBackupEvent("backupRestore:created", result.fyBackup);
+    emitBackupEvent("backupRestore:updated", { type: "FY_ROLLOVER" });
     return res
       .status(200)
       .json(new ApiResponse("Financial Year archived and rolled over", result));
+  });
+
+  closeAccountingPeriod = asyncHandler(async (req: Request, res: Response) => {
+    const id = parseInt(req.params.id as string, 10);
+    if (!Number.isFinite(id)) throw new ApiError(400, "Invalid period ID.");
+    const data = await backupRestoreService.closeAccountingPeriod(
+      id,
+      req.user?.userId || ""
+    );
+    emitBackupEvent("backupRestore:updated", { type: "PERIOD_CLOSE", id });
+    return res.status(200).json(new ApiResponse("Accounting period closed", data));
+  });
+
+  reopenAccountingPeriod = asyncHandler(async (req: Request, res: Response) => {
+    const id = parseInt(req.params.id as string, 10);
+    if (!Number.isFinite(id)) throw new ApiError(400, "Invalid period ID.");
+    const { reason } = req.body || {};
+    const data = await backupRestoreService.reopenAccountingPeriod(
+      id,
+      req.user?.userId || "",
+      reason
+    );
+    emitBackupEvent("backupRestore:updated", { type: "PERIOD_REOPEN", id });
+    return res.status(200).json(new ApiResponse("Accounting period reopened", data));
   });
 
   // ── Schedules ──────────────────────────────────────────────────────────────
@@ -305,6 +366,7 @@ class BackupRestoreController {
       ...req.body,
       userId: req.user?.userId,
     });
+    emitBackupEvent("backupSchedule:created", schedule);
     return res
       .status(201)
       .json(new ApiResponse("Backup schedule created", schedule));
@@ -314,6 +376,7 @@ class BackupRestoreController {
     const id = req.params.id as string;
     const isActive = Boolean(req.body?.isActive);
     const updated = await backupRestoreService.toggleSchedule(id, isActive);
+    emitBackupEvent("backupSchedule:updated", updated);
     return res
       .status(200)
       .json(new ApiResponse("Backup schedule updated", updated));
@@ -322,6 +385,7 @@ class BackupRestoreController {
   deleteSchedule = asyncHandler(async (req: Request, res: Response) => {
     const id = req.params.id as string;
     const result = await backupRestoreService.deleteSchedule(id);
+    emitBackupEvent("backupSchedule:deleted", { id });
     return res
       .status(200)
       .json(new ApiResponse("Backup schedule deleted", result));
@@ -333,11 +397,14 @@ class BackupRestoreController {
       id,
       req.user?.email || req.user?.userId || "Manual Trigger"
     );
+    const payload = {
+      ...rec,
+      sizeBytes: rec.sizeBytes.toString(),
+    };
+    emitBackupEvent("backupRestore:created", payload);
+    emitBackupEvent("backupSchedule:updated", { id });
     return res.status(200).json(
-      new ApiResponse("Scheduled backup executed", {
-        ...rec,
-        sizeBytes: rec.sizeBytes.toString(),
-      })
+      new ApiResponse("Scheduled backup executed", payload)
     );
   });
 
@@ -373,6 +440,7 @@ class BackupRestoreController {
       userId: req.user?.userId || "",
       userName: req.user?.email || req.user?.userId || "Super Admin",
     });
+    emitBackupEvent("backupRestore:updated", { source: "livePurge" });
 
     return res
       .status(200)

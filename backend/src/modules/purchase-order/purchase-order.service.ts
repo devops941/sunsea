@@ -3,6 +3,7 @@ import { ApiError } from "../../utils/ApiError";
 import { executeDeleteWithValidation } from "../../utils/deleteValidation";
 import { CreatePurchaseOrderInput, UpdatePurchaseOrderInput } from "./purchase-order.validation";
 import { logAudit } from "../../utils/auditLog.util";
+import { periodService } from "../accounts/period.service";
 
 function getUomMultiplier(uom: string = "", baseUom: string = ""): number {
     const u = (uom || "").trim().toLowerCase();
@@ -168,6 +169,11 @@ class PurchaseOrderService {
         if (!data.items || data.items.length === 0) {
             throw new ApiError(400, "At least one item is required");
         }
+
+        await periodService.assertDateIsOpen(
+            data.poDate ? new Date(data.poDate) : new Date(),
+            currentUser.companyId
+        );
 
         const company = await prisma.company.findUnique({
             where: { id: currentUser.companyId },
@@ -469,6 +475,11 @@ class PurchaseOrderService {
             throw new ApiError(404, "Purchase Order not found");
         }
 
+        await periodService.assertDateIsOpen(po.poDate, po.companyId);
+        if ((data as any).poDate) {
+            await periodService.assertDateIsOpen(new Date((data as any).poDate), po.companyId);
+        }
+
         // Block edit if a GRN invoice is already created against this PO
         const linkedGRN = await prisma.grnInvoice.count({
             where: { poId: id },
@@ -586,6 +597,7 @@ class PurchaseOrderService {
     // ── Delete ────────────────────────────────────────────────────────────────
     async deletePurchaseOrder(id: string, userId?: string) {
         const po = await this.getPurchaseOrderById(id);
+        await periodService.assertDateIsOpen(po.poDate, po.companyId);
 
         // Block delete if GRN or invoice is linked
         const linkedGRN = await prisma.grnInvoice.count({

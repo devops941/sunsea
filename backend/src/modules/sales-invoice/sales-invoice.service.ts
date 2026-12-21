@@ -4,6 +4,7 @@ import { ApiError } from "../../utils/ApiError";
 import { logAudit } from "../../utils/auditLog.util";
 import { CreateSalesInvoiceInput } from "./sales-invoice.validation";
 import creditCheckService from "../sales-order/creditCheckService";
+import { periodService } from "../accounts/period.service";
 import crypto from "crypto";
 
 function serializeInvoice(invoice: any) {
@@ -28,6 +29,11 @@ class SalesInvoiceService {
 
     const company = await prisma.company.findUnique({ where: { id: currentUser.companyId } });
     if (!company) throw new ApiError(404, "Company not found");
+
+    await periodService.assertDateIsOpen(
+      data.invoiceDate ? new Date(data.invoiceDate) : new Date(),
+      currentUser.companyId
+    );
 
     const billingAddress = (customer as any).addresses?.find((a: any) => a.is_default) || (customer as any).addresses?.[0];
     const customerState = billingAddress?.state_code || (billingAddress?.address as any)?.state?.toLowerCase()?.trim() || "";
@@ -622,6 +628,8 @@ class SalesInvoiceService {
       });
       if (!invoice) throw new ApiError(404, "Sales Invoice not found");
 
+      await periodService.assertDateIsOpen(invoice.invoiceDate, companyId);
+
       const payments = invoice.payments ? (typeof invoice.payments === "string" ? JSON.parse(invoice.payments) : invoice.payments) as any[] : [];
       const totalPaid = payments.reduce((sum, p) => sum + Number(p.amount || 0), 0);
       const unpaidPortion = Math.max(0, Math.round((Number(invoice.grandTotal) - totalPaid) * 100) / 100);
@@ -760,6 +768,11 @@ class SalesInvoiceService {
         include: { items: true },
       });
       if (!existing) throw new ApiError(404, "Sales Invoice not found");
+
+      await periodService.assertDateIsOpen(existing.invoiceDate, currentUser.companyId);
+      if (data.invoiceDate) {
+        await periodService.assertDateIsOpen(new Date(data.invoiceDate), currentUser.companyId);
+      }
 
       if (existing.status === "PAID") {
         throw new ApiError(400, "Fully paid invoices cannot be edited");

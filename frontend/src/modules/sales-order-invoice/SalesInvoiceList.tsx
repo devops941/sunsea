@@ -167,7 +167,7 @@ const SalesInvoiceList: React.FC = () => {
         //         setShowDeleteModal(true);
         //     }
         // },
-        onNew: () => canCreate && navigate("/sales-invoices/create"),
+        onNew: () => canCreate && navigate("/sales-invoices/create", { state: { fresh: true } }),
         onExport: () => {
             const exportBtn = document.querySelector<HTMLButtonElement>("[data-export-btn], button:has(svg):has(span)");
             exportBtn?.click();
@@ -509,7 +509,7 @@ const SalesInvoiceList: React.FC = () => {
                             <CustomButton
                                 text="Add Sales Invoice"
                                 icon={FaPlus}
-                                onClick={() => navigate("/sales-invoices/create")}
+                                onClick={() => navigate("/sales-invoices/create", { state: { fresh: true } })}
                             />
                         )}
                     </div>

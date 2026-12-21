@@ -3,6 +3,7 @@ import { VoucherType, Prisma } from "@prisma/client";
 import { ApiError } from "../../utils/ApiError";
 import { CreateVoucherInput, GetVouchersQueryInput, UpdateVoucherInput } from "./vouchers.types";
 import { logAudit } from "../../utils/auditLog.util";
+import { periodService } from "../accounts/period.service";
 
 export function extractVoucherPartyName(voucher: any): string {
   if (!voucher?.items || voucher.items.length === 0) {
@@ -104,6 +105,7 @@ class VouchersService {
       },
     });
     if (!voucher) throw new ApiError(404, "Voucher not found");
+    await periodService.assertDateIsOpen(voucher.date);
 
     // Block deletion of system-generated vouchers (opening balance JVs, invoice-linked vouchers)
     const blockedRefDocTypes = ["LEDGER_OPENING_BALANCE", "CUSTOMER_OPENING_BALANCE", "SUPPLIER_OPENING_BALANCE"];
@@ -141,9 +143,14 @@ class VouchersService {
   async updateVoucher(id: number, data: UpdateVoucherInput, userId?: string) {
     const existing = await prisma.voucher.findUnique({
       where: { id },
-      select: { id: true, type: true, refDocType: true },
+      select: { id: true, type: true, refDocType: true, date: true },
     });
     if (!existing) throw new ApiError(404, "Voucher not found");
+
+    await periodService.assertDateIsOpen(existing.date);
+    if (data.date) {
+      await periodService.assertDateIsOpen(new Date(data.date));
+    }
 
     const blockedRefDocTypes = [
       "LEDGER_OPENING_BALANCE",
@@ -501,6 +508,7 @@ class VouchersService {
   async createVoucher(data: CreateVoucherInput, createdBy?: string) {
     const voucherNo = data.voucherNo || (await this.generateVoucherNo(data.type));
     const voucherDate = data.date ? new Date(data.date) : new Date();
+    await periodService.assertDateIsOpen(voucherDate);
 
     let totalDebit = 0;
     let totalCredit = 0;

@@ -27,11 +27,37 @@ export type PhoneEntryType = typeof PHONE_ENTRY_TYPES[number];
  * - "Primary Mobile Number" is required if required=true.
  * - Any entries present must also be valid 10-digit Indian numbers.
  */
+/** Normalizes raw phone entries (objects or legacy plain strings) into safe { label, number }[] */
+const normalizePhoneEntries = (
+    raw: unknown
+): { label: string; number: string }[] => {
+    if (!Array.isArray(raw)) return [];
+    return raw
+        .map((item, idx) => {
+            if (typeof item === 'string') {
+                const digits = item.replace('+91', '').replace(/\D/g, '').slice(-10);
+                return {
+                    label: idx === 0 ? 'Primary Mobile Number' : 'Alternative Number',
+                    number: digits ? `+91${digits}` : item,
+                };
+            }
+            if (item && typeof item === 'object') {
+                const obj = item as { label?: unknown; number?: unknown };
+                return {
+                    label: typeof obj.label === 'string' && obj.label.trim() ? obj.label : (idx === 0 ? 'Primary Mobile Number' : 'Alternative Number'),
+                    number: typeof obj.number === 'string' ? obj.number : String(obj.number ?? ''),
+                };
+            }
+            return null;
+        })
+        .filter((e): e is { label: string; number: string } => e !== null && e.number !== '');
+};
+
 export const validatePhoneEntries = (
     entries: { label: string; number: string }[] | undefined,
     required: boolean = true
 ): string | null => {
-    const list = entries || [];
+    const list = normalizePhoneEntries(entries);
 
     if (required && list.length === 0) {
         return 'Mobile Number is required';
@@ -280,18 +306,18 @@ const IndiaPhoneInput: React.FC<IndiaPhoneInputProps> = (props) => {
     // multi mode: keep selected draft type valid as entries change
     useEffect(() => {
         if (!props.multi) return;
-        const usedTypes = (props.value || []).map((e) => e.label);
+        const usedTypes = normalizePhoneEntries(props.value).map((e) => e.label);
         const available = PHONE_ENTRY_TYPES.filter((t) => !usedTypes.includes(t));
         if (available.length > 0 && !available.includes(draftName as PhoneEntryType)) {
             setDraftName(available[0]);
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [props.multi ? props.value.length : 0]);
+    }, [props.multi && Array.isArray(props.value) ? props.value.length : 0]);
 
     /* ============ MULTI MODE — dropdown multiselect pattern ============ */
     if (props.multi) {
         const { value, onChange, error, maxNumbers, horizontal: multiHorizontal = false } = props;
-        const entries = value || [];
+        const entries = normalizePhoneEntries(value);
         const atMax = !!maxNumbers && entries.length >= maxNumbers;
         const usedTypes = entries.map((e) => e.label);
         const availableTypes = PHONE_ENTRY_TYPES.filter((t) => !usedTypes.includes(t));
@@ -338,11 +364,12 @@ const IndiaPhoneInput: React.FC<IndiaPhoneInputProps> = (props) => {
             }
         };
 
-        const formatNumber = (num: string) => {
-            const digits = num.replace('+91', '').replace(/\D/g, '');
+        const formatNumber = (num?: string) => {
+            const safe = num || '';
+            const digits = safe.replace('+91', '').replace(/\D/g, '');
             return digits.length === 10
                 ? `+91 ${digits.slice(0, 5)} ${digits.slice(5)}`
-                : num;
+                : safe;
         };
 
         const commitDraft = (): boolean => {
@@ -510,9 +537,9 @@ const IndiaPhoneInput: React.FC<IndiaPhoneInputProps> = (props) => {
                             )}
                             {entries.length > 0 && (() => {
                                 const entry = entries[0];
-                                const digits = entry.number.replace('+91', '').replace(/\D/g, '');
+                                const digits = (entry.number || '').replace('+91', '').replace(/\D/g, '');
                                 const shortNum = digits.length === 10 ? `${digits.slice(0, 5)} ${digits.slice(5)}` : digits;
-                                const shortLabel = entry.label
+                                const shortLabel = (entry.label || 'Primary Mobile Number')
                                     .replace('Primary Mobile Number', 'Primary')
                                     .replace('Alternative Number', 'Alt')
                                     .replace('WhatsApp Number', 'WA');

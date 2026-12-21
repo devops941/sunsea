@@ -113,6 +113,11 @@ router.post(
   requirePermission("backup-restore.restore"),
   backupRestoreController.verifyBackup
 );
+router.get(
+  "/server-files",
+  requirePermission("backup-restore.restore"),
+  backupRestoreController.listServerFiles
+);
 
 // Restore Execution & Sessions History
 router.get(
@@ -122,6 +127,7 @@ router.get(
 );
 router.get(
   "/restores/:restoreId",
+  requirePermission("backup-restore.view"),
   backupRestoreController.getRestoreSessionInfo
 );
 router.post(
@@ -145,6 +151,16 @@ router.post(
   "/fy-rollover",
   requireSuperAdmin(),
   backupRestoreController.rolloverFinancialYear
+);
+router.post(
+  "/periods/:id/close",
+  requireSuperAdmin(),
+  backupRestoreController.closeAccountingPeriod
+);
+router.post(
+  "/periods/:id/reopen",
+  requireSuperAdmin(),
+  backupRestoreController.reopenAccountingPeriod
 );
 
 // Clear / Purge Live Data After Backup (Super Admin only)

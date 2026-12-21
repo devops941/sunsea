@@ -273,10 +273,15 @@ const RecordAuditHistoryPage = lazy(() => import("../pages/RecordAuditHistoryPag
 // BACKUP & RESTORE
 // ===========================================================================
 const BackupSchedulesPage = lazy(() => import("../modules/backup-restore/pages/BackupSchedulesPage"));
+const BackupCreatePage = lazy(() => import("../modules/backup-restore/pages/BackupCreatePage"));
+const BackupExportPage = lazy(() => import("../modules/backup-restore/pages/BackupExportPage"));
+const BackupScheduleCreatePage = lazy(() => import("../modules/backup-restore/pages/BackupScheduleCreatePage"));
 const BackupHistoryPage = lazy(() => import("../modules/backup-restore/pages/BackupHistoryPage"));
 const UploadBackupPage = lazy(() => import("../modules/backup-restore/pages/UploadBackupPage"));
 const RestoreBackupPage = lazy(() => import("../modules/backup-restore/pages/RestoreBackupPage"));
 const RestoreHistoryVerifyPage = lazy(() => import("../modules/backup-restore/pages/RestoreHistoryVerifyPage"));
+const FinancialYearRolloverPage = lazy(() => import("../modules/backup-restore/pages/FinancialYearRolloverPage"));
+const FinancialYearCreatePage = lazy(() => import("../modules/backup-restore/pages/FinancialYearCreatePage"));
 const ClearLiveDataPage = lazy(() => import("../modules/backup-restore/pages/ClearLiveDataPage"));
 
 const LoadingFallback = () => <CommonLoader text="Loading..." />;
@@ -570,6 +575,15 @@ const AppRoutes = () => {
               <Route path="/backup-restore/backups" element={<BackupSchedulesPage />} />
               <Route path="/backup-restore/history" element={<BackupHistoryPage />} />
               <Route path="/backup-restore/restores" element={<RestoreHistoryVerifyPage />} />
+              <Route path="/backup-restore/financial-year" element={<FinancialYearRolloverPage />} />
+            </Route>
+            <Route element={<ProtectedRoute permission="backup-restore.create" />}>
+              <Route path="/backup-restore/backups/create" element={<BackupCreatePage />} />
+              <Route path="/backup-restore/backups/schedule" element={<BackupScheduleCreatePage />} />
+              <Route path="/backup-restore/financial-year/create" element={<FinancialYearCreatePage />} />
+            </Route>
+            <Route element={<ProtectedRoute permission="backup-restore.export" />}>
+              <Route path="/backup-restore/backups/export" element={<BackupExportPage />} />
             </Route>
             <Route element={<ProtectedRoute permission="backup-restore.restore" />}>
               <Route path="/backup-restore/upload" element={<UploadBackupPage />} />

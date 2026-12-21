@@ -1,5 +1,6 @@
 import { prisma } from "../../config/prisma";
 import { ApiError } from "../../utils/ApiError";
+import { periodService } from "../accounts/period.service";
 
 class ExpenseService {
   /**
@@ -9,6 +10,10 @@ class ExpenseService {
     data: any,
     currentUser: { userId: string; companyId: string }
   ) {
+    await periodService.assertDateIsOpen(
+      data.date ? new Date(data.date) : new Date(),
+      currentUser.companyId
+    );
     // Client-supplied expenseNumber path — legacy imports / manual overrides.
     // Reject duplicates upfront so the caller sees a clean 409 instead of a
     // cryptic Prisma unique-constraint error.
@@ -173,6 +178,10 @@ class ExpenseService {
    */
   async updateExpense(id: string, data: any, companyId: string) {
     const expense = await this.getExpenseById(id, companyId);
+    await periodService.assertDateIsOpen(expense.date, companyId);
+    if (data.date) {
+      await periodService.assertDateIsOpen(new Date(data.date), companyId);
+    }
 
     if (data.expenseNumber && data.expenseNumber !== expense.expenseNumber) {
       const existing = await prisma.expense.findFirst({
@@ -232,6 +241,7 @@ class ExpenseService {
    */
   async deleteExpense(id: string, companyId: string) {
     const expense = await this.getExpenseById(id, companyId);
+    await periodService.assertDateIsOpen(expense.date, companyId);
     
     // Delete associated EXPENSE voucher and its journal items
     try {

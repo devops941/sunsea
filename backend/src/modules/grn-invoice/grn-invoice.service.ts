@@ -3,6 +3,7 @@ import { ApiError } from "../../utils/ApiError";
 import { CreateGrnInvoiceInput, UpdateGrnInvoiceInput } from "./grn-invoice.validation";
 import { saveFile } from "../../services/storage";
 import { logAudit } from "../../utils/auditLog.util";
+import { periodService } from "../accounts/period.service";
 import fs from "fs";
 import path from "path";
 import crypto from "crypto";
@@ -181,6 +182,10 @@ class GrnInvoiceService {
         const company = await prisma.company.findUnique({
             where: { id: currentUser.companyId },
         });
+        await periodService.assertDateIsOpen(
+            (data as any).grnDate ? new Date((data as any).grnDate) : new Date(),
+            currentUser.companyId
+        );
         const isInterState = company?.state?.toLowerCase().trim() !== supplier.billingState?.toLowerCase().trim();
 
         const grnNumber = await this.getNextGrnNumber();
@@ -630,6 +635,11 @@ class GrnInvoiceService {
 
         if (!existing) {
             throw new ApiError(404, "GRN Invoice not found");
+        }
+
+        await periodService.assertDateIsOpen(existing.grnDate, existing.companyId);
+        if ((data as any).grnDate) {
+            await periodService.assertDateIsOpen(new Date((data as any).grnDate), existing.companyId);
         }
 
         const items = data.items ? (typeof data.items === "string" ? JSON.parse(data.items) : data.items) : undefined;
@@ -1245,6 +1255,8 @@ class GrnInvoiceService {
         if (!existing) {
             throw new ApiError(404, "GRN Invoice not found");
         }
+
+        await periodService.assertDateIsOpen(existing.grnDate, existing.companyId);
 
         const supplierName = existing.supplier?.legalName || existing.supplier?.displayName || existing.supplier?.supplierCode || existing.invoiceNo;
         const recordId = existing.grnNumber || existing.id;

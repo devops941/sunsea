@@ -54,15 +54,19 @@ const RestoreViewHeaderControl: React.FC<RestoreViewHeaderControlProps> = ({
     <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
       <div
         title={`Viewing Restored Backup (${restoreId})${backupDateLabel ? ` • Dated ${backupDateLabel}` : ""} • Read-Only`}
-        className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-500/15 border border-amber-500/40 text-amber-700 dark:text-amber-300 text-[11px] font-bold tracking-tight"
+        className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-500/12 border border-amber-500/35 text-amber-700 dark:text-amber-300 text-[11px] font-semibold tracking-tight"
       >
-        <FaHistory className="text-[10px] shrink-0 animate-pulse" />
+        <FaHistory className="text-[10px] shrink-0 text-amber-500" />
         <span className="whitespace-nowrap">
-          {compact ? restoreId : `RESTORE: ${restoreId}`}
+          {compact
+            ? restoreId
+            : backupDateLabel
+            ? `Snapshot: ${backupDateLabel}`
+            : `Snapshot: ${restoreId}`}
         </span>
         {!compact && (
-          <span className="hidden xl:inline text-[10px] font-semibold opacity-80">
-            (Read-Only)
+          <span className="hidden xl:inline text-[10px] font-mono opacity-75">
+            ({restoreId})
           </span>
         )}
       </div>
@@ -74,7 +78,7 @@ const RestoreViewHeaderControl: React.FC<RestoreViewHeaderControlProps> = ({
         className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold shadow-xs transition-colors cursor-pointer whitespace-nowrap"
       >
         <FaSignOutAlt className="text-[11px]" />
-        <span>{compact ? "Exit Restore" : "Exit Restore View"}</span>
+        <span>{compact ? "Exit" : "Exit Restore View"}</span>
       </button>
     </div>
   );

@@ -14,6 +14,11 @@ import {
   readAndVerifySunseaArchive,
   writeSunseaArchive,
 } from "./backupArchive.util";
+import { periodService } from "../accounts/period.service";
+import {
+  purgeBeforeCutoffDate,
+  verifySuperAdminCredentials,
+} from "./liveDataPurge.service";
 import {
   applyFullRestoreToPublic,
   dropIsolatedViewSchema,
@@ -100,9 +105,22 @@ class BackupRestoreService {
     const storageTarget = input.storageTarget || "LOCAL";
     const prefix = mode === "PRE_RESTORE_SAFETY" ? "SAFE" : mode === "FY_ROLLOVER" ? "FY" : "BKP";
     const backupCode = generateBackupCode(prefix);
-    const dateStamp = new Date().toISOString().slice(0, 10).replace(/-/g, "");
-    const scopeSuffix = scope === "FULL" ? "All" : scope;
-    const fileName = `sunsea_${dateStamp}_${backupCode}_${scopeSuffix}.DAT`;
+    const formatIstDmy = (d: Date) =>
+      d
+        .toLocaleDateString("en-IN", {
+          timeZone: "Asia/Kolkata",
+          day: "2-digit",
+          month: "2-digit",
+          year: "numeric",
+        })
+        .replace(/\//g, "-");
+    const todayDmy = formatIstDmy(new Date());
+    let scopeTag = scope === "FULL" ? "Full-Backup" : "Selective";
+    if (scope === "FINANCIAL_YEAR" && input.financialYear) {
+      const bounds = getFinancialYearBounds(input.financialYear);
+      scopeTag = `FY_From-${formatIstDmy(bounds.start)}_To-${formatIstDmy(bounds.end)}`;
+    }
+    const fileName = `sunsea_${scopeTag}_${todayDmy}_${backupCode}.DAT`;
 
     const targetFolder = mode === "PRE_RESTORE_SAFETY" ? getSafetyDir() : getArchiveDir();
     const outputPath = path.join(targetFolder, fileName);
@@ -274,6 +292,78 @@ class BackupRestoreService {
     return { deleted: true, backupCode: record.backupCode };
   }
 
+  async listServerArchiveFiles(folderFilter?: "archives" | "safety") {
+    const folders: Array<{ key: "archives" | "safety"; dir: string }> = [];
+    if (!folderFilter || folderFilter === "archives") {
+      folders.push({ key: "archives", dir: getArchiveDir() });
+    }
+    if (!folderFilter || folderFilter === "safety") {
+      folders.push({ key: "safety", dir: getSafetyDir() });
+    }
+
+    const rawEntries: Array<{
+      folder: "archives" | "safety";
+      fileName: string;
+      serverPath: string;
+      sizeBytes: number;
+      modifiedAt: string;
+      mtimeMs: number;
+    }> = [];
+
+    for (const f of folders) {
+      if (!fs.existsSync(f.dir)) continue;
+      const names = await fs.promises.readdir(f.dir).catch(() => []);
+      for (const name of names) {
+        const lower = name.toLowerCase();
+        if (!lower.endsWith(".dat") && !lower.endsWith(".zip") && !lower.endsWith(".sunsea")) {
+          continue;
+        }
+        const fullPath = resolveSafeBackupPath(path.join(f.dir, name));
+        const stat = await fs.promises.stat(fullPath).catch(() => null);
+        if (!stat || !stat.isFile()) continue;
+        rawEntries.push({
+          folder: f.key,
+          fileName: name,
+          serverPath: fullPath,
+          sizeBytes: stat.size,
+          modifiedAt: stat.mtime.toISOString(),
+          mtimeMs: stat.mtimeMs,
+        });
+      }
+    }
+
+    const fileNames = rawEntries.map((r) => r.fileName);
+    const records =
+      fileNames.length > 0
+        ? await livePrisma.backupRecord.findMany({
+            where: { fileName: { in: fileNames } },
+            select: {
+              id: true,
+              fileName: true,
+              backupCode: true,
+              scope: true,
+              mode: true,
+              encrypted: true,
+            },
+          })
+        : [];
+    const byName = new Map(records.map((r) => [r.fileName, r]));
+
+    return rawEntries
+      .sort((a, b) => b.mtimeMs - a.mtimeMs)
+      .map(({ mtimeMs: _mtime, ...item }) => {
+        const rec = byName.get(item.fileName);
+        return {
+          ...item,
+          backupRecordId: rec?.id,
+          backupCode: rec?.backupCode,
+          scope: rec?.scope,
+          mode: rec?.mode,
+          encrypted: rec?.encrypted,
+        };
+      });
+  }
+
   // ── 2. Readable Export (CSV / Excel SpreadsheetML / JSON) ──────────────────
   async exportReadableData(options: {
     module: string;
@@ -285,93 +375,615 @@ class BackupRestoreService {
       ? getFinancialYearBounds(options.financialYear)
       : null;
 
-    let rows: Record<string, any>[] = [];
+    const formatDate = (val: Date | string | null | undefined): string => {
+      if (!val) return "";
+      const d = val instanceof Date ? val : new Date(val);
+      if (Number.isNaN(d.getTime())) return "";
+      return d.toLocaleDateString("en-IN", {
+        timeZone: "Asia/Kolkata",
+        day: "2-digit",
+        month: "2-digit",
+        year: "numeric",
+      }).replace(/\//g, "-");
+    };
+
+    const toNum = (val: any): number | "" => {
+      if (val === null || val === undefined || val === "") return "";
+      const n = Number(val);
+      return Number.isFinite(n) ? n : "";
+    };
+
+    const formatContacts = (val: any): string => {
+      if (!val) return "";
+      if (typeof val === "string") return val;
+      if (Array.isArray(val)) {
+        return val
+          .map((item) => {
+            if (typeof item === "string") return item;
+            if (!item || typeof item !== "object") return "";
+            const num = item.number || item.mobile || item.phone || item.value || "";
+            const label = item.label ? `${item.label}: ` : "";
+            return num ? `${label}${num}` : "";
+          })
+          .filter(Boolean)
+          .join(", ");
+      }
+      if (typeof val === "object") {
+        return val.number || val.mobile || val.phone || "";
+      }
+      return "";
+    };
+
+    const formatTransports = (val: any): string => {
+      if (!val) return "";
+      if (typeof val === "string") return val;
+      if (Array.isArray(val)) {
+        return val
+          .map((item) => {
+            if (typeof item === "string") return item;
+            if (!item || typeof item !== "object") return "";
+            return item.name || item.transportName || item.label || "";
+          })
+          .filter(Boolean)
+          .join(", ");
+      }
+      return "";
+    };
+
+    const formatAddressJson = (addrObj: any): string => {
+      if (!addrObj) return "";
+      const a = typeof addrObj.address === "object" && addrObj.address !== null ? addrObj.address : addrObj;
+      return [
+        a.addressLine1 || a.line1 || a.street,
+        a.addressLine2 || a.line2,
+        a.city,
+        a.state,
+        a.pincode,
+        a.country,
+      ]
+        .filter(Boolean)
+        .join(", ");
+    };
+
+    const formatPayments = (val: any): string => {
+      if (!Array.isArray(val) || val.length === 0) return "";
+      return val
+        .map((p: any) => {
+          const mode = p?.mode || p?.paymentMode || "Payment";
+          const amt = p?.amount ?? 0;
+          return `${mode}: ${amt}`;
+        })
+        .join("; ");
+    };
+
+    const parseBillSundry = (val: any): { summary: string; discount: number; net: number } => {
+      if (!Array.isArray(val) || val.length === 0) {
+        return { summary: "", discount: 0, net: 0 };
+      }
+      let discount = 0;
+      let net = 0;
+      const parts: string[] = [];
+      for (const row of val) {
+        if (!row || typeof row !== "object") continue;
+        const amt = Number(row.amount) || 0;
+        const typeStr = String(row.type || "").toUpperCase();
+        const label = String(row.label || row.name || row.type || "Charge");
+        const isMinus = typeStr.includes("MINUS");
+        if (isMinus) {
+          net -= amt;
+          if (typeStr.includes("DISCOUNT") || label.toUpperCase().includes("DISCOUNT")) {
+            discount += amt;
+          }
+        } else {
+          net += amt;
+        }
+        if (amt !== 0) {
+          parts.push(`${label}: ${isMinus ? "-" : "+"}${amt}`);
+        }
+      }
+      return {
+        summary: parts.join("; "),
+        discount: Math.round(discount * 100) / 100,
+        net: Math.round(net * 100) / 100,
+      };
+    };
+
+    const formatTransport = (val: any): string => {
+      if (!val || typeof val !== "object") return "";
+      const t = val as Record<string, any>;
+      return [t.transportName || t.name, t.vehicleNo, t.lrNo || t.grRrNo]
+        .filter(Boolean)
+        .join(" | ");
+    };
+
+    let plainRows: Record<string, string | number>[] = [];
     const mod = options.module.toUpperCase();
 
     switch (mod) {
-      case "LEDGERS":
-        rows = await livePrisma.accountLedger.findMany({
+      case "LEDGERS": {
+        const rows = await livePrisma.accountLedger.findMany({
+          include: {
+            customer: { select: { customerCode: true, firmName: true } },
+            supplier: { select: { supplierCode: true, legalName: true } },
+          },
           orderBy: { name: "asc" },
         });
+        plainRows = rows.map((r) => ({
+          "Ledger Code": r.code,
+          "Ledger Name": r.name,
+          "Ledger Type": r.type,
+          "Account Group": r.group,
+          "Linked Party": r.customer
+            ? `${r.customer.firmName} (${r.customer.customerCode})`
+            : r.supplier
+            ? `${r.supplier.legalName} (${r.supplier.supplierCode})`
+            : "",
+          Status: r.isActive ? "Active" : "Inactive",
+        }));
         break;
-      case "CUSTOMERS":
-        rows = await livePrisma.customer.findMany({
+      }
+      case "CUSTOMERS": {
+        const rows = await livePrisma.customer.findMany({
+          where: { deletedAt: null },
+          include: {
+            customerType: { select: { name: true } },
+            customerGrade: { select: { name: true } },
+            addresses: { orderBy: { is_default: "desc" }, take: 1 },
+          },
           orderBy: { firmName: "asc" },
         });
+        plainRows = rows.map((r) => ({
+          "Customer Code": r.customerCode,
+          "Firm Name": r.firmName,
+          "Display Name": r.displayName || "",
+          "Customer Type": r.customerType?.name || "",
+          "Customer Grade": r.customerGrade?.name || "",
+          Mobile: formatContacts(r.mobile),
+          Email: r.email || "",
+          GSTIN: r.gstin || "",
+          "Opening Balance": toNum(r.openingBalance),
+          "Balance Type": r.openingBalanceType,
+          "Outstanding Amount": toNum(r.outstandingAmount),
+          "Credit Limit": toNum(r.creditLimit),
+          "Credit Days": r.creditDays ?? "",
+          Transports: formatTransports(r.transports),
+          "Default Address": formatAddressJson(r.addresses?.[0]),
+          Status: r.status,
+          "Created Date": formatDate(r.createdAt),
+        }));
         break;
-      case "SUPPLIERS":
-        rows = await livePrisma.supplier.findMany({
+      }
+      case "SUPPLIERS": {
+        const rows = await livePrisma.supplier.findMany({
+          where: { deletedAt: null },
           orderBy: { legalName: "asc" },
         });
+        plainRows = rows.map((r) => ({
+          "Supplier Code": r.supplierCode,
+          "Legal Name": r.legalName,
+          "Display Name": r.displayName || "",
+          "Contact Person": r.contactPerson || "",
+          Mobile: formatContacts(r.mobile),
+          "Alt Phone": r.altPhone || "",
+          WhatsApp: r.whatsapp || "",
+          Email: r.email || "",
+          GSTIN: r.gstin || "",
+          "GST Reg Type": r.gstRegType || "",
+          PAN: r.pan || "",
+          "Billing Address": [
+            r.billingAddressLine1,
+            r.billingCity,
+            r.billingState,
+            r.billingPincode,
+            r.billingCountry,
+          ]
+            .filter(Boolean)
+            .join(", "),
+          "State Code": r.stateCode,
+          "Opening Balance": toNum(r.openingBalance),
+          "Balance Type": r.openingBalanceType,
+          "Min Order Qty": toNum(r.minOrderQty),
+          Status: r.status,
+          "Created Date": formatDate(r.createdAt),
+        }));
         break;
-      case "SALES_ORDERS":
-        rows = await livePrisma.salesOrder.findMany({
+      }
+      case "SALES_ORDERS": {
+        const rows = await livePrisma.salesOrder.findMany({
           where: fyFilter
             ? { orderDate: { gte: fyFilter.start, lte: fyFilter.end } }
             : undefined,
+          include: {
+            customer: { select: { customerCode: true, firmName: true } },
+            items: { include: { product: { select: { productCode: true, productName: true } } } },
+          },
           orderBy: { orderDate: "desc" },
         });
+        plainRows = rows.flatMap((r) => {
+          const sundry = parseBillSundry(r.billSundry);
+          const effectiveDiscount =
+            Math.round(((Number(r.totalDiscount) || 0) + sundry.discount) * 100) / 100;
+          const itemsList = r.items.length > 0 ? r.items : [null];
+          return itemsList.map((it) => ({
+            "Order No": r.orderNo,
+            "Order Date": formatDate(r.orderDate),
+            "Customer Code": r.customer?.customerCode || "",
+            "Customer Name": r.customer?.firmName || "",
+            Mobile: r.mobile || "",
+            "Order Type": r.orderType || "",
+            "Order Source": r.orderSource || "",
+            "Sales Person": r.salesPersonName || "",
+            "Item Code": it?.product?.productCode || "",
+            "Item Name": it?.product?.productName || "",
+            Quantity: it ? toNum(it.quantity) : "",
+            "Invoiced Qty": it ? toNum(it.invoicedQty) : "",
+            "Unit Price": it ? toNum(it.unitPrice) : "",
+            "Item Taxable Amt": it ? toNum(it.taxableAmount) : "",
+            "Item CGST %": it ? toNum(it.cgstRate) : "",
+            "Item CGST Amt": it ? toNum(it.cgstAmount) : "",
+            "Item SGST %": it ? toNum(it.sgstRate) : "",
+            "Item SGST Amt": it ? toNum(it.sgstAmount) : "",
+            "Item IGST %": it ? toNum(it.igstRate) : "",
+            "Item IGST Amt": it ? toNum(it.igstAmount) : "",
+            "Item Total": it ? toNum(it.lineTotal) : "",
+            "Order Subtotal": toNum(r.subtotal),
+            "Order Discount Type": r.orderDiscountType || "",
+            "Order Discount Value": toNum(r.orderDiscountValue),
+            "Order Total Discount": effectiveDiscount,
+            "Bill Sundry (Lorry/Freight/Charges)": sundry.summary,
+            "Bill Sundry Net": sundry.net,
+            "Order Total Tax": toNum(r.totalTax),
+            "Order Net Amount": toNum(r.netAmount),
+            "Inter-State": r.isInterState ? "Yes" : "No",
+            Status: r.status,
+            Narration: r.narration || "",
+          }));
+        });
         break;
-      case "SALES_INVOICES":
-        rows = await livePrisma.salesInvoice.findMany({
+      }
+      case "SALES_INVOICES": {
+        const rows = await livePrisma.salesInvoice.findMany({
           where: fyFilter
             ? { invoiceDate: { gte: fyFilter.start, lte: fyFilter.end } }
             : undefined,
+          include: {
+            customer: { select: { customerCode: true, firmName: true } },
+            salesOrder: { select: { orderNo: true } },
+            store: { select: { storeName: true } },
+            items: { include: { product: { select: { productCode: true, productName: true } } } },
+          },
           orderBy: { invoiceDate: "desc" },
         });
+        plainRows = rows.flatMap((r) => {
+          const sundry = parseBillSundry(r.billSundry);
+          const effectiveDiscount =
+            Math.round(((Number(r.totalDiscount) || 0) + sundry.discount) * 100) / 100;
+          const itemsList = r.items.length > 0 ? r.items : [null];
+          return itemsList.map((it) => ({
+            "Invoice No": r.invoiceNo,
+            "Invoice Date": formatDate(r.invoiceDate),
+            "Due Date": formatDate(r.dueDate),
+            "Sales Order No": r.salesOrder?.orderNo || "",
+            "DC No": r.dcNo || "",
+            "Customer Code": r.customer?.customerCode || "",
+            "Customer Name": r.customer?.firmName || "",
+            Store: r.store?.storeName || r.storeId || "",
+            "Item Code": it?.product?.productCode || "",
+            "Item Name": it?.product?.productName || it?.description || "",
+            UOM: it?.uom || "",
+            Quantity: it ? toNum(it.quantity) : "",
+            "Unit Price": it ? toNum(it.unitPrice) : "",
+            "Item Discount": it ? toNum(it.discountAmount) : "",
+            "Item Taxable Amt": it ? toNum(it.taxableAmount) : "",
+            "Item GST %": it ? toNum(it.tax) : "",
+            "Item CGST %": it ? toNum(it.cgstRate) : "",
+            "Item CGST Amt": it ? toNum(it.cgstAmount) : "",
+            "Item SGST %": it ? toNum(it.sgstRate) : "",
+            "Item SGST Amt": it ? toNum(it.sgstAmount) : "",
+            "Item IGST %": it ? toNum(it.igstRate) : "",
+            "Item IGST Amt": it ? toNum(it.igstAmount) : "",
+            "Item Total": it ? toNum(it.lineTotal) : "",
+            "Invoice Sub Total": toNum(r.subTotal),
+            "Invoice Discount Type": r.discountType || "",
+            "Invoice Discount Value": toNum(r.discountValue),
+            "Invoice Total Discount": effectiveDiscount,
+            "Bill Sundry (Lorry/Freight/Charges)": sundry.summary,
+            "Bill Sundry Net": sundry.net,
+            "Invoice Tax Total": toNum(r.taxTotal),
+            "Invoice Grand Total": toNum(r.grandTotal),
+            "Opening Balance": toNum(r.openingBalance),
+            "Closing Balance": toNum(r.closingBalance),
+            "No. of Bundles": r.numberOfBundle ?? "",
+            "Lorry / Transport": formatTransport(r.transport),
+            Payments: formatPayments(r.payments),
+            Status: r.status,
+            Notes: r.notes || r.narration || "",
+          }));
+        });
         break;
-      case "PURCHASE_ORDERS":
-        rows = await livePrisma.purchaseOrder.findMany({
+      }
+      case "PURCHASE_ORDERS": {
+        const rows = await livePrisma.purchaseOrder.findMany({
           where: fyFilter
             ? { poDate: { gte: fyFilter.start, lte: fyFilter.end } }
             : undefined,
+          include: {
+            supplier: { select: { supplierCode: true, legalName: true } },
+            items: true,
+          },
           orderBy: { poDate: "desc" },
         });
+        const allProductIds = Array.from(
+          new Set(rows.flatMap((r) => r.items.map((it) => String(it.productId)).filter(Boolean)))
+        );
+        const numericProductIds = allProductIds
+          .filter((id) => /^\d+$/.test(id))
+          .map((id) => BigInt(id));
+        const [rawMaterials, products] = await Promise.all([
+          allProductIds.length > 0
+            ? livePrisma.rawMaterial.findMany({
+                where: { rawMaterialId: { in: allProductIds } },
+                select: { rawMaterialId: true, materialName: true },
+              })
+            : [],
+          numericProductIds.length > 0
+            ? livePrisma.product.findMany({
+                where: { id: { in: numericProductIds } },
+                select: { id: true, productCode: true, productName: true },
+              })
+            : [],
+        ]);
+        const rmMap = new Map(rawMaterials.map((rm) => [String(rm.rawMaterialId), rm]));
+        const pMap = new Map(products.map((p) => [String(p.id), p]));
+
+        plainRows = rows.flatMap((r) => {
+          const itemDiscounts = r.items.reduce((acc, it) => acc + Number(it.discountAmount || 0), 0);
+          const effectiveDiscount =
+            Number(r.totalDiscount || 0) > 0
+              ? Number(r.totalDiscount)
+              : Math.round(itemDiscounts * 100) / 100;
+          const itemsList = r.items.length > 0 ? r.items : [null];
+          return itemsList.map((it) => {
+            const rm = it ? rmMap.get(String(it.productId)) : undefined;
+            const p = it ? pMap.get(String(it.productId)) : undefined;
+            return {
+              "PO Number": r.poNumber,
+              "PO Date": formatDate(r.poDate),
+              "Expected Delivery": formatDate(r.expectedDeliveryDate),
+              "Supplier Code": r.supplier?.supplierCode || "",
+              "Supplier Name": r.supplier?.legalName || "",
+              "Item Code": rm?.rawMaterialId || p?.productCode || it?.productId || "",
+              "Item Name": rm?.materialName || p?.productName || it?.productId || "",
+              UOM: it?.uom || "",
+              Quantity: it ? toNum(it.quantity) : "",
+              "Received Qty": it ? toNum(it.receivedQty) : "",
+              "Unit Price": it ? toNum(it.unitPrice) : "",
+              "Item Discount %": it ? toNum(it.discount) : "",
+              "Item Discount Amt": it ? toNum(it.discountAmount) : "",
+              "Item Taxable Amt": it ? toNum(it.taxableAmount) : "",
+              "Item GST %": it ? toNum(it.tax) : "",
+              "Item CGST %": it ? toNum(it.cgstRate) : "",
+              "Item CGST Amt": it ? toNum(it.cgstAmount) : "",
+              "Item SGST %": it ? toNum(it.sgstRate) : "",
+              "Item SGST Amt": it ? toNum(it.sgstAmount) : "",
+              "Item IGST %": it ? toNum(it.igstRate) : "",
+              "Item IGST Amt": it ? toNum(it.igstAmount) : "",
+              "Item Total": it ? toNum(it.lineTotal) : "",
+              "PO Subtotal": toNum(r.subtotal),
+              "PO Discount Type": r.discountType || "",
+              "PO Discount Value": toNum(r.discountValue),
+              "PO Total Discount": effectiveDiscount,
+              "PO Total Tax": toNum(r.totalTax),
+              "Rounding Adjust": toNum(r.roundingAdjust),
+              "PO Net Amount": toNum(r.netAmount),
+              "Billing Address": [r.billingAddressLine1, r.billingCity, r.billingState, r.billingPincode]
+                .filter(Boolean)
+                .join(", "),
+              "Shipping Address": [r.shippingAddressLine1, r.shippingCity, r.shippingState, r.shippingPincode]
+                .filter(Boolean)
+                .join(", "),
+              Status: r.status,
+              Remarks: r.remarks || "",
+            };
+          });
+        });
         break;
-      case "VOUCHERS":
-        rows = await livePrisma.voucher.findMany({
+      }
+      case "VOUCHERS": {
+        const rows = await livePrisma.voucher.findMany({
           where: fyFilter
             ? { date: { gte: fyFilter.start, lte: fyFilter.end } }
             : undefined,
+          include: {
+            items: {
+              include: {
+                debitLedger: { select: { code: true, name: true } },
+                creditLedger: { select: { code: true, name: true } },
+              },
+            },
+          },
           orderBy: { date: "desc" },
         });
+        plainRows = rows.map((r) => {
+          const debitNames = Array.from(
+            new Set(r.items.map((it) => it.debitLedger?.name).filter(Boolean))
+          ).join(", ");
+          const creditNames = Array.from(
+            new Set(r.items.map((it) => it.creditLedger?.name).filter(Boolean))
+          ).join(", ");
+          const totalDebit = r.items.reduce((s, it) => s + Number(it.debitAmount || 0), 0);
+          const totalCredit = r.items.reduce((s, it) => s + Number(it.creditAmount || 0), 0);
+          return {
+            "Voucher No": r.voucherNo,
+            "Voucher Type": r.type,
+            "Voucher Date": formatDate(r.date),
+            "Debit Ledger(s)": debitNames,
+            "Credit Ledger(s)": creditNames,
+            "Total Debit": totalDebit,
+            "Total Credit": totalCredit,
+            "Ref Doc Type": r.refDocType || "",
+            Narration: r.narration || "",
+          };
+        });
         break;
-      case "STOCK":
-        rows = await livePrisma.finishedGoodsStock.findMany({
+      }
+      case "STOCK": {
+        const rows = await livePrisma.finishedGoodsStock.findMany({
           include: {
-            product: { select: { productName: true, productCode: true } },
+            product: { select: { productName: true, productCode: true, minimumQty: true, rate: true } },
             store: { select: { storeName: true } },
           },
         });
-        break;
-      case "EMPLOYEES":
-        rows = await livePrisma.employee.findMany({
-          orderBy: { empCode: "asc" },
+        plainRows = rows.map((r) => {
+          const qty = Number(r.onHandQty || 0);
+          const rate = r.product?.rate != null ? Number(r.product.rate) : 0;
+          return {
+            Store: r.store?.storeName || r.storeId,
+            "Product Code": r.product?.productCode || "",
+            "Product Name": r.product?.productName || "",
+            "On-Hand Qty": toNum(r.onHandQty),
+            "Minimum Qty": toNum(r.product?.minimumQty),
+            Rate: toNum(r.product?.rate),
+            "Stock Value": Math.round(qty * rate * 100) / 100,
+            "Last Updated": formatDate(r.updatedAt),
+          };
         });
         break;
+      }
+      case "EMPLOYEES": {
+        const rows = await livePrisma.employee.findMany({
+          include: {
+            department: { select: { name: true } },
+            role: { select: { name: true } },
+            shift: { select: { shiftName: true } },
+          },
+          orderBy: { empCode: "asc" },
+        });
+        plainRows = rows.map((r) => ({
+          "Employee Code": r.empCode,
+          "Full Name": r.fullName || "",
+          Department: r.department?.name || "",
+          Designation: r.designation || "",
+          Role: r.role?.name || "",
+          Shift: r.shift?.shiftName || "",
+          "Employee Type": r.employeeType || "",
+          Category: r.employeeCategory || "",
+          Mobile: r.mobile || "",
+          "Personal Mobile": r.personalMobile || "",
+          Email: r.email || "",
+          Gender: r.gender || "",
+          "Date of Birth": formatDate(r.dateOfBirth),
+          "Date of Joining": formatDate(r.dateOfJoining),
+          "Salary Type": r.salaryType || "",
+          "Basic Salary": toNum(r.basicSalary),
+          "Gross Salary": toNum(r.grossSalary),
+          "Payment Mode": r.paymentMode || "",
+          "Bank Name": r.bankName || "",
+          "Account Number": r.accountNumber || "",
+          "IFSC Code": r.ifscCode || "",
+          Status: r.status,
+        }));
+        break;
+      }
+      case "SALES_REPS": {
+        const rows = await livePrisma.salesRepDailyEntry.findMany({
+          where: fyFilter
+            ? { entryDate: { gte: fyFilter.start, lte: fyFilter.end } }
+            : undefined,
+          include: {
+            salesRep: {
+              include: { employee: { select: { fullName: true, empCode: true } } },
+            },
+            customer: { select: { customerCode: true, firmName: true } },
+          },
+          orderBy: { entryDate: "desc" },
+        });
+        plainRows = rows.map((r) => ({
+          "Entry Date": formatDate(r.entryDate),
+          "Rep Code": r.salesRep?.repCode || "",
+          "Sales Rep Name": r.salesRep?.employee?.fullName || "",
+          Region: r.salesRep?.region || "",
+          "Customer Code": r.customer?.customerCode || "",
+          "Customer Name": r.customer?.firmName || "",
+          "Collected Amount": toNum(r.collectedAmount),
+          "Payment Mode": r.paymentMode || "",
+          "Reference / Cheque No": r.referenceNo || "",
+          "Promised Date": formatDate(r.promisedDate),
+          Status: r.status || "",
+          Remarks: r.remarks || "",
+        }));
+        break;
+      }
+      case "TELECALLERS": {
+        const [callLogs, followUps] = await Promise.all([
+          livePrisma.telecallerCallLog.findMany({
+            where: fyFilter
+              ? { calledAt: { gte: fyFilter.start, lte: fyFilter.end } }
+              : undefined,
+            include: {
+              telecaller: {
+                include: { employee: { select: { fullName: true } } },
+              },
+              customer: { select: { customerCode: true, firmName: true } },
+            },
+            orderBy: { calledAt: "desc" },
+          }),
+          livePrisma.telecallerFollowUp.findMany({
+            where: fyFilter
+              ? { scheduledAt: { gte: fyFilter.start, lte: fyFilter.end } }
+              : undefined,
+            include: {
+              telecaller: {
+                include: { employee: { select: { fullName: true } } },
+              },
+              customer: { select: { customerCode: true, firmName: true } },
+            },
+            orderBy: { scheduledAt: "desc" },
+          }),
+        ]);
+        plainRows = [
+          ...callLogs.map((r) => ({
+            "Record Type": "Call Log",
+            "Date": formatDate(r.calledAt),
+            "Telecaller Code": r.telecaller?.telecallerCode || "",
+            "Telecaller Name": r.telecaller?.employee?.fullName || "",
+            "Customer Code": r.customer?.customerCode || "",
+            "Customer Name": r.customer?.firmName || "",
+            Status: r.callStatus,
+            "Purpose / Task": r.callPurpose || "",
+            Outcome: r.callOutcome || "",
+            "Duration (Sec)": r.durationSeconds ?? "",
+            Notes: r.callNotes || "",
+          })),
+          ...followUps.map((f) => ({
+            "Record Type": "Follow-Up",
+            "Date": formatDate(f.scheduledAt),
+            "Telecaller Code": f.telecaller?.telecallerCode || "",
+            "Telecaller Name": f.telecaller?.employee?.fullName || "",
+            "Customer Code": f.customer?.customerCode || "",
+            "Customer Name": f.customer?.firmName || "",
+            Status: f.status,
+            "Purpose / Task": "Scheduled Follow-Up",
+            Outcome: f.completedAt ? `Completed on ${formatDate(f.completedAt)}` : "",
+            "Duration (Sec)": "",
+            Notes: f.notes || "",
+          })),
+        ];
+        break;
+      }
       default:
         throw new ApiError(400, `Unsupported export module: ${options.module}`);
     }
 
-    const plainRows = rows.map((r) => {
-      const obj: Record<string, any> = {};
-      for (const [k, v] of Object.entries(r)) {
-        if (v instanceof Date) obj[k] = v.toISOString();
-        else if (typeof v === "bigint") obj[k] = v.toString();
-        else if (v && typeof v === "object" && typeof (v as any).toFixed === "function")
-          obj[k] = v.toString();
-        else if (v && typeof v === "object") obj[k] = JSON.stringify(v);
-        else obj[k] = v ?? "";
-      }
-      return obj;
-    });
-
-    const dateTag = new Date().toISOString().slice(0, 10);
-    const fyTag = options.financialYear ? `-${options.financialYear}` : "";
+    const todayDmy = formatDate(new Date());
+    const rangeTag = fyFilter
+      ? `From-${formatDate(fyFilter.start)}_To-${formatDate(fyFilter.end)}`
+      : "All-Dates";
+    const baseExportName = `sunsea_${mod.toLowerCase()}_${rangeTag}_Exported-${todayDmy}`;
 
     if (format === "json") {
       return {
-        fileName: `sunsea-${mod.toLowerCase()}${fyTag}-${dateTag}.json`,
+        fileName: `${baseExportName}.json`,
         mimeType: "application/json",
         content: Buffer.from(JSON.stringify(plainRows, null, 2), "utf8"),
       };
@@ -386,29 +998,55 @@ class BackupRestoreService {
           .replace(/</g, "&lt;")
           .replace(/>/g, "&gt;")
           .replace(/"/g, "&quot;");
+
+      const colWidths = headers.map((h) => {
+        let maxLen = h.length;
+        for (const row of plainRows) {
+          const len = String(row[h] ?? "").length;
+          if (len > maxLen) maxLen = len;
+        }
+        const pt = Math.min(280, Math.max(80, (maxLen + 3) * 6.5));
+        return `<Column ss:AutoFitWidth="1" ss:Width="${pt.toFixed(1)}"/>`;
+      });
+
       const headerXml = headers
-        .map((h) => `<Cell><Data ss:Type="String">${esc(h)}</Data></Cell>`)
+        .map((h) => `<Cell ss:StyleID="Header"><Data ss:Type="String">${esc(h)}</Data></Cell>`)
         .join("");
+
       const bodyXml = plainRows
         .map(
           (row) =>
             `<Row>${headers
-              .map((h) => `<Cell><Data ss:Type="String">${esc(row[h])}</Data></Cell>`)
+              .map((h) => {
+                const v = row[h];
+                if (typeof v === "number" && Number.isFinite(v)) {
+                  return `<Cell><Data ss:Type="Number">${v}</Data></Cell>`;
+                }
+                return `<Cell><Data ss:Type="String">${esc(v)}</Data></Cell>`;
+              })
               .join("")}</Row>`
         )
         .join("");
+
       const xml = `<?xml version="1.0"?>
 <?mso-application progid="Excel.Sheet"?>
 <Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">
+  <Styles>
+    <Style ss:ID="Header">
+      <Font ss:Bold="1" ss:Color="#FFFFFF"/>
+      <Interior ss:Color="#0F172A" ss:Pattern="Solid"/>
+    </Style>
+  </Styles>
   <Worksheet ss:Name="${esc(mod)}">
     <Table>
+      ${colWidths.join("")}
       <Row>${headerXml}</Row>
       ${bodyXml}
     </Table>
   </Worksheet>
 </Workbook>`;
       return {
-        fileName: `sunsea-${mod.toLowerCase()}${fyTag}-${dateTag}.xls`,
+        fileName: `${baseExportName}.xls`,
         mimeType: "application/vnd.ms-excel",
         content: Buffer.from(xml, "utf8"),
       };
@@ -427,7 +1065,7 @@ class BackupRestoreService {
       ...plainRows.map((row) => headers.map((h) => csvEscape(row[h])).join(",")),
     ];
     return {
-      fileName: `sunsea-${mod.toLowerCase()}${fyTag}-${dateTag}.csv`,
+      fileName: `${baseExportName}.csv`,
       mimeType: "text/csv;charset=utf-8",
       content: Buffer.from("\uFEFF" + lines.join("\r\n"), "utf8"),
     };
@@ -440,6 +1078,7 @@ class BackupRestoreService {
     if (!lowerName.endsWith(".dat") && !lowerName.endsWith(".zip") && !lowerName.endsWith(".sunsea")) {
       throw new ApiError(400, "Only .DAT (or .zip / .sunsea) backup files are supported.");
     }
+    const totalChunks = Math.max(1, Number(input.totalChunks) || 1);
     const uploadId = `upl-${Date.now()}-${crypto.randomBytes(4).toString("hex")}`;
     await fs.promises.mkdir(getChunkDir(), { recursive: true });
     await fs.promises.writeFile(
@@ -448,12 +1087,11 @@ class BackupRestoreService {
         uploadId,
         fileName: cleanName,
         totalSize: input.totalSize,
-        totalChunks: input.totalChunks,
+        totalChunks,
         receivedChunks: [],
         createdAt: new Date().toISOString(),
       })
     );
-    await fs.promises.writeFile(path.join(getChunkDir(), `${uploadId}.part`), Buffer.alloc(0));
     return { uploadId, fileName: cleanName };
   }
 
@@ -462,14 +1100,20 @@ class BackupRestoreService {
       throw new ApiError(400, "Invalid uploadId.");
     }
     const metaPath = path.join(getChunkDir(), `${uploadId}.meta.json`);
-    const partPath = path.join(getChunkDir(), `${uploadId}.part`);
-    if (!fs.existsSync(metaPath) || !fs.existsSync(partPath)) {
+    if (!fs.existsSync(metaPath)) {
       throw new ApiError(404, "Upload session not found or expired.");
     }
-
-    await fs.promises.appendFile(partPath, buffer);
     const meta = JSON.parse(await fs.promises.readFile(metaPath, "utf8"));
-    meta.receivedChunks.push(chunkIndex);
+    if (!Number.isInteger(chunkIndex) || chunkIndex < 0 || chunkIndex >= Number(meta.totalChunks)) {
+      throw new ApiError(400, `Invalid chunk index ${chunkIndex}.`);
+    }
+
+    const chunkFile = path.join(getChunkDir(), `${uploadId}.chunk.${chunkIndex}`);
+    await fs.promises.writeFile(chunkFile, buffer);
+
+    const receivedSet = new Set<number>(Array.isArray(meta.receivedChunks) ? meta.receivedChunks : []);
+    receivedSet.add(chunkIndex);
+    meta.receivedChunks = Array.from(receivedSet).sort((a, b) => a - b);
     await fs.promises.writeFile(metaPath, JSON.stringify(meta));
     return {
       uploadId,
@@ -484,29 +1128,59 @@ class BackupRestoreService {
       throw new ApiError(400, "Invalid uploadId.");
     }
     const metaPath = path.join(getChunkDir(), `${uploadId}.meta.json`);
-    const partPath = path.join(getChunkDir(), `${uploadId}.part`);
-    if (!fs.existsSync(metaPath) || !fs.existsSync(partPath)) {
+    if (!fs.existsSync(metaPath)) {
       throw new ApiError(404, "Upload session not found.");
     }
 
     const meta = JSON.parse(await fs.promises.readFile(metaPath, "utf8"));
+    const totalChunks = Number(meta.totalChunks) || 0;
+    const chunkFiles: string[] = [];
+    for (let i = 0; i < totalChunks; i++) {
+      const cf = path.join(getChunkDir(), `${uploadId}.chunk.${i}`);
+      if (!fs.existsSync(cf)) {
+        throw new ApiError(400, `Upload incomplete: missing chunk ${i + 1} of ${totalChunks}. Please retry upload.`);
+      }
+      chunkFiles.push(cf);
+    }
+
     await fs.promises.mkdir(getUploadStagingDir(), { recursive: true });
     const finalPath = path.join(
       getUploadStagingDir(),
       `${Date.now()}-${meta.fileName}`
     );
-    await fs.promises.rename(partPath, finalPath);
-    await fs.promises.unlink(metaPath).catch(() => {});
 
-    const header = await inspectSunseaArchive(finalPath);
-    const stat = await fs.promises.stat(finalPath);
+    try {
+      const writeStream = fs.createWriteStream(finalPath);
+      await new Promise<void>((resolve, reject) => {
+        writeStream.on("error", reject);
+        (async () => {
+          for (const cf of chunkFiles) {
+            const buf = await fs.promises.readFile(cf);
+            if (!writeStream.write(buf)) {
+              await new Promise<void>((r) => writeStream.once("drain", r));
+            }
+          }
+          writeStream.end(() => resolve());
+        })().catch(reject);
+      });
 
-    return {
-      uploadedPath: finalPath,
-      fileName: meta.fileName,
-      sizeBytes: stat.size,
-      header,
-    };
+      const header = await inspectSunseaArchive(finalPath);
+      const stat = await fs.promises.stat(finalPath);
+      return {
+        uploadedPath: finalPath,
+        fileName: meta.fileName,
+        sizeBytes: stat.size,
+        header,
+      };
+    } catch (err) {
+      await fs.promises.unlink(finalPath).catch(() => {});
+      throw err;
+    } finally {
+      await fs.promises.unlink(metaPath).catch(() => {});
+      for (const cf of chunkFiles) {
+        await fs.promises.unlink(cf).catch(() => {});
+      }
+    }
   }
 
   async inspectUploadedOrStoredBackup(input: {
@@ -695,7 +1369,7 @@ class BackupRestoreService {
     }
 
     if (!passwordOk) {
-      throw new ApiError(401, "Super Admin password verification failed.");
+      throw new ApiError(400, "Super Admin password verification failed.");
     }
 
     const source = await this.resolveArchiveSource(input);
@@ -720,6 +1394,13 @@ class BackupRestoreService {
       userId: input.userId,
       userName: input.userName,
     });
+
+    if (!safetyBackup?.id || !safetyBackup.filePath || !fs.existsSync(safetyBackup.filePath)) {
+      throw new ApiError(
+        500,
+        "Pre-Restore Safety Backup could not be verified on disk. Full Restore aborted to protect live data."
+      );
+    }
 
     await applyFullRestoreToPublic(payload.tables, payload.sequences);
 
@@ -760,7 +1441,9 @@ class BackupRestoreService {
 
     return {
       session,
+      safetyBackupId: safetyBackup.id,
       safetyBackupCode: safetyBackup.backupCode,
+      safetyBackupFileName: safetyBackup.fileName,
       restoredUploadCount,
     };
   }
@@ -875,9 +1558,44 @@ class BackupRestoreService {
     nextEndDate: string;
     password?: string;
     forceOnWarnings?: boolean;
+    clearClosedFyTransactions?: boolean;
+    adminPassword?: string;
     userId: string;
     userName?: string;
   }) {
+    if (!input.nextPeriodName?.trim()) {
+      throw new ApiError(400, "New Financial Year period name is required.");
+    }
+
+    let closingPeriod: {
+      id: number;
+      periodName: string;
+      endDate: Date;
+      isClosed: boolean;
+    } | null = null;
+
+    if (input.closingPeriodId) {
+      closingPeriod = await livePrisma.accountingPeriod.findUnique({
+        where: { id: input.closingPeriodId },
+        select: { id: true, periodName: true, endDate: true, isClosed: true },
+      });
+      if (!closingPeriod) {
+        throw new ApiError(404, "Selected accounting period to close was not found.");
+      }
+      if (closingPeriod.isClosed) {
+        throw new ApiError(400, `Period "${closingPeriod.periodName}" is already closed.`);
+      }
+    } else if (input.clearClosedFyTransactions) {
+      throw new ApiError(
+        400,
+        "Please select a Financial Year period to close before clearing closed FY transactions."
+      );
+    }
+
+    if (input.clearClosedFyTransactions) {
+      await verifySuperAdminCredentials(input.userId, input.adminPassword || "");
+    }
+
     const verifyReport = await runDataVerificationCheck();
     if (verifyReport.summary.unbalancedVouchers > 0) {
       throw new ApiError(
@@ -896,7 +1614,7 @@ class BackupRestoreService {
     const fyBackup = await this.createBackup({
       scope: "FULL",
       mode: "FY_ROLLOVER",
-      financialYear: input.closingPeriodName,
+      financialYear: closingPeriod?.periodName || input.closingPeriodName,
       password: input.password,
       storageTarget: "LOCAL",
       notes: `Locked Year-End Archive prior to opening ${input.nextPeriodName}`,
@@ -904,15 +1622,22 @@ class BackupRestoreService {
       userName: input.userName,
     });
 
+    if (!fyBackup?.id || !fyBackup.filePath || !fs.existsSync(fyBackup.filePath)) {
+      throw new ApiError(
+        500,
+        "Mandatory Year-End .DAT backup could not be verified on disk. FY Rollover aborted."
+      );
+    }
+
     const company = await livePrisma.company.findFirst({ select: { id: true } });
     if (!company) {
       throw new ApiError(400, "Company profile is required to manage Accounting Periods.");
     }
 
-    await livePrisma.$transaction(async (tx) => {
-      if (input.closingPeriodId) {
+    const createdNextPeriod = await livePrisma.$transaction(async (tx) => {
+      if (closingPeriod) {
         await tx.accountingPeriod.update({
-          where: { id: input.closingPeriodId },
+          where: { id: closingPeriod.id },
           data: {
             isClosed: true,
             closedAt: new Date(),
@@ -921,7 +1646,7 @@ class BackupRestoreService {
         });
       }
 
-      await tx.accountingPeriod.create({
+      return tx.accountingPeriod.create({
         data: {
           periodName: input.nextPeriodName.trim(),
           startDate: new Date(input.nextStartDate),
@@ -932,21 +1657,71 @@ class BackupRestoreService {
       });
     });
 
+    let purgeSummary: Awaited<ReturnType<typeof purgeBeforeCutoffDate>> | null = null;
+    if (input.clearClosedFyTransactions && closingPeriod) {
+      const endYmd = closingPeriod.endDate.toISOString().slice(0, 10);
+      const cutoffEnd = new Date(`${endYmd}T23:59:59.999Z`);
+      try {
+        purgeSummary = await purgeBeforeCutoffDate(cutoffEnd);
+      } catch (purgeErr) {
+        // Compensate: revert period close/create so FY state stays consistent on purge failure
+        await livePrisma.$transaction(async (tx) => {
+          await tx.accountingPeriod.delete({ where: { id: createdNextPeriod.id } }).catch(() => {});
+          await tx.accountingPeriod.update({
+            where: { id: closingPeriod.id },
+            data: { isClosed: false, closedAt: null, closedBy: null },
+          }).catch(() => {});
+        }).catch(() => {});
+        throw purgeErr;
+      }
+    }
+
     await logAudit(
       "FY_ROLLOVER",
       fyBackup.id,
       AuditAction.UPDATE,
       input.userId,
-      `Opened ${input.nextPeriodName} (Archive: ${fyBackup.backupCode})`
+      `Opened ${input.nextPeriodName} (Archive: ${fyBackup.backupCode}${
+        purgeSummary
+          ? `, Purged closed FY <= ${closingPeriod?.endDate.toISOString().slice(0, 10)}, Carried forward ${purgeSummary.carriedForwardLedgersCount} ledgers`
+          : ""
+      })`
     ).catch(() => {});
 
     return {
       fyBackup: {
-        ...fyBackup,
+        id: fyBackup.id,
+        backupCode: fyBackup.backupCode,
+        fileName: fyBackup.fileName,
         sizeBytes: fyBackup.sizeBytes.toString(),
       },
       verifyReport,
+      purgeSummary,
     };
+  }
+
+  async closeAccountingPeriod(id: number, userId: string) {
+    const updated = await periodService.closePeriod(id, userId);
+    await logAudit(
+      "PERIOD_CLOSE",
+      String(id),
+      AuditAction.UPDATE,
+      userId,
+      `Closed accounting period "${updated.periodName}"`
+    ).catch(() => {});
+    return updated;
+  }
+
+  async reopenAccountingPeriod(id: number, userId: string, reason?: string) {
+    const updated = await periodService.reopenPeriod(id);
+    await logAudit(
+      "PERIOD_REOPEN",
+      String(id),
+      AuditAction.UPDATE,
+      userId,
+      `Reopened accounting period "${updated.periodName}"${reason ? ` — Reason: ${reason}` : ""}`
+    ).catch(() => {});
+    return updated;
   }
 
   // ── 8. Scheduled Auto-Backup & Retention ───────────────────────────────────

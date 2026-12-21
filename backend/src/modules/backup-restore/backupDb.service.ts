@@ -46,6 +46,10 @@ const FY_DATE_COLUMN_MAP: Record<string, string> = {
   daily_production_plans: "production_date",
   production_wastages: "recordedAt",
   goods_dispatches: "dispatchDate",
+  production_orders: "order_date",
+  sales_rep_daily_entries: "entryDate",
+  telecaller_call_logs: "calledAt",
+  telecaller_follow_ups: "scheduledAt",
   eod_stock_snapshots: "snapshotDate",
   attendance_records: "date",
   audit_log: "changedAt",
@@ -115,6 +119,11 @@ const FY_CHILD_RELATIONS: Record<
     parentTable: "goods_dispatches",
     fkCol: "dispatchId",
     parentPkCol: "id",
+  },
+  production_order_history: {
+    parentTable: "production_orders",
+    fkCol: "production_order_id",
+    parentPkCol: "production_order_id",
   },
 };
 
@@ -340,7 +349,7 @@ async function getPublicTableCatalog(): Promise<{
     deps.get(fk.child_table)?.add(fk.parent_table);
   }
 
-  // Kahn's topological sort (parents first, children after)
+  // Kahn's topological sort (parents first, children after) with cycle-breaking
   const inDegree = new Map<string, number>();
   const childrenMap = new Map<string, string[]>();
   for (const t of allTables) {
@@ -353,26 +362,40 @@ async function getPublicTableCatalog(): Promise<{
     }
   }
 
+  const visited = new Set<string>();
+  const orderedTables: string[] = [];
   const queue: string[] = [];
   for (const [t, deg] of inDegree.entries()) {
     if (deg === 0) queue.push(t);
   }
 
-  const orderedTables: string[] = [];
-  while (queue.length > 0) {
+  while (orderedTables.length < allTables.length) {
+    if (queue.length === 0) {
+      // Break cycle by picking the unvisited table with the lowest remaining inDegree
+      let bestTable = "";
+      let bestDeg = Infinity;
+      for (const t of allTables) {
+        if (visited.has(t)) continue;
+        const deg = inDegree.get(t) ?? 0;
+        if (deg < bestDeg) {
+          bestDeg = deg;
+          bestTable = t;
+        }
+      }
+      if (!bestTable) break;
+      queue.push(bestTable);
+    }
+
     const current = queue.shift()!;
+    if (visited.has(current)) continue;
+    visited.add(current);
     orderedTables.push(current);
+
     for (const child of childrenMap.get(current) || []) {
+      if (visited.has(child)) continue;
       const nextDeg = (inDegree.get(child) || 1) - 1;
       inDegree.set(child, nextDeg);
-      if (nextDeg === 0) queue.push(child);
-    }
-  }
-
-  // Append any cyclic edge leftovers deterministically
-  for (const t of allTables) {
-    if (!orderedTables.includes(t)) {
-      orderedTables.push(t);
+      if (nextDeg <= 0) queue.push(child);
     }
   }
 
@@ -570,8 +593,10 @@ export async function exportDatabaseSnapshot(options: {
               fyBounds.start,
               fyBounds.end
             );
-            if (cols.some((c) => c.name === "id")) {
-              keptParentIds.set(tableName, rawRows.map((r) => r.id));
+            const relEntry = Object.values(FY_CHILD_RELATIONS).find((r) => r.parentTable === tableName);
+            const pkCol = relEntry?.parentPkCol || "id";
+            if (cols.some((c) => c.name === pkCol)) {
+              keptParentIds.set(tableName, rawRows.map((r) => r[pkCol]));
             }
           } else {
             rawRows = await livePrisma.$queryRawUnsafe(
@@ -677,7 +702,8 @@ export async function exportDatabaseSnapshot(options: {
 
 function getColumnCast(
   col: { dataType: string; udtName: string },
-  targetSchema: string
+  targetSchema: string,
+  enumSet?: Set<string>
 ): string {
   const { dataType, udtName } = col;
   if (dataType === "USER-DEFINED") {
@@ -685,6 +711,9 @@ function getColumnCast(
   }
   if (dataType === "ARRAY") {
     const elemUdt = udtName.startsWith("_") ? udtName.slice(1) : udtName;
+    if (enumSet?.has(elemUdt) || /[A-Z]/.test(elemUdt)) {
+      return `::${assertIdent(targetSchema, "schema")}.${assertIdent(elemUdt, "enum")}[]`;
+    }
     switch (elemUdt) {
       case "int2":
         return "::smallint[]";
@@ -889,16 +918,21 @@ export async function populateIsolatedViewSchema(
 
     const cols = columnsByTable.get(tableName) || [];
     for (const col of cols) {
-      if (col.dataType === "USER-DEFINED" && enumsMap.has(col.udtName)) {
+      const isEnumScalar = col.dataType === "USER-DEFINED" && enumsMap.has(col.udtName);
+      const elemUdt = col.dataType === "ARRAY" && col.udtName.startsWith("_") ? col.udtName.slice(1) : "";
+      const isEnumArray = Boolean(elemUdt && enumsMap.has(elemUdt));
+      if (isEnumScalar || isEnumArray) {
         const safeCol = assertIdent(col.name, "column");
-        const safeEnum = assertIdent(col.udtName, "enum");
+        const safeEnum = assertIdent(isEnumScalar ? col.udtName : elemUdt, "enum");
+        const typeExpr = isEnumArray ? `${safeSchema}.${safeEnum}[]` : `${safeSchema}.${safeEnum}`;
+        const castExpr = isEnumArray ? `${safeCol}::text[]::${typeExpr}` : `${safeCol}::text::${typeExpr}`;
         ddlStatements.push(
           `ALTER TABLE ${safeSchema}.${safeTable} ALTER COLUMN ${safeCol} DROP DEFAULT`
         );
         ddlStatements.push(
-          `ALTER TABLE ${safeSchema}.${safeTable} ALTER COLUMN ${safeCol} TYPE ${safeSchema}.${safeEnum} USING ${safeCol}::text::${safeSchema}.${safeEnum}`
+          `ALTER TABLE ${safeSchema}.${safeTable} ALTER COLUMN ${safeCol} TYPE ${typeExpr} USING ${castExpr}`
         );
-        if (col.columnDefault && !col.columnDefault.includes("nextval(")) {
+        if (isEnumScalar && col.columnDefault && !col.columnDefault.includes("nextval(")) {
           const enumLitMatch = col.columnDefault.match(/^'([^']+)'/);
           if (enumLitMatch) {
             const lit = enumLitMatch[1].replace(/'/g, "''");
@@ -975,6 +1009,37 @@ export async function applyFullRestoreToPublic(
 
   await livePrisma.$transaction(
     async (tx) => {
+      // Preserve active user sessions across TRUNCATE ... CASCADE on users/admins
+      const activeSessions = await tx
+        .$queryRawUnsafe<
+          Array<{
+            id: string;
+            userId: string | null;
+            adminId: bigint | null;
+            sessionToken: string;
+            ipAddress: string | null;
+            userAgent: string | null;
+            deviceLabel: string | null;
+            loginAt: Date;
+            logoutAt: Date | null;
+            expiresAt: Date;
+            isActive: boolean;
+            createdAt: Date;
+            updatedAt: Date;
+          }>
+        >(`SELECT * FROM "public"."user_sessions" WHERE "isActive" = true`)
+        .catch(() => []);
+
+      // Allow inserting cyclic FK graphs cleanly within this transaction when DB role permits
+      await tx.$executeRawUnsafe(`SAVEPOINT sp_repl_role`);
+      try {
+        await tx.$executeRawUnsafe(`SET LOCAL session_replication_role = 'replica'`);
+        await tx.$executeRawUnsafe(`RELEASE SAVEPOINT sp_repl_role`);
+      } catch {
+        await tx.$executeRawUnsafe(`ROLLBACK TO SAVEPOINT sp_repl_role`);
+        await tx.$executeRawUnsafe(`SET CONSTRAINTS ALL DEFERRED`).catch(() => {});
+      }
+
       if (targetTables.length > 0) {
         const truncateList = targetTables
           .map((t) => `"public".${assertIdent(t, "table")}`)
@@ -997,6 +1062,34 @@ export async function applyFullRestoreToPublic(
           existingCols,
           selfFkByTable.get(tableName)
         );
+      }
+
+      // Re-attach preserved active sessions whose user/admin exists in restored DB
+      if (activeSessions.length > 0) {
+        for (const s of activeSessions) {
+          await tx
+            .$executeRawUnsafe(
+              `INSERT INTO "public"."user_sessions" ("id", "userId", "adminId", "sessionToken", "ipAddress", "userAgent", "deviceLabel", "loginAt", "logoutAt", "expiresAt", "isActive", "createdAt", "updatedAt")
+               SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13
+               WHERE ($2::text IS NULL OR EXISTS (SELECT 1 FROM "public"."users" WHERE "userId" = $2))
+                 AND ($3::bigint IS NULL OR EXISTS (SELECT 1 FROM "public"."admins" WHERE "id" = $3))
+               ON CONFLICT DO NOTHING`,
+              s.id,
+              s.userId,
+              s.adminId,
+              s.sessionToken,
+              s.ipAddress,
+              s.userAgent,
+              s.deviceLabel,
+              s.loginAt,
+              s.logoutAt,
+              s.expiresAt,
+              s.isActive,
+              s.createdAt,
+              s.updatedAt
+            )
+            .catch(() => {});
+        }
       }
 
       // Reset PostgreSQL sequences to restored high-water marks
@@ -1082,7 +1175,7 @@ export async function runDataVerificationCheck(): Promise<{
       take: 25,
     }),
     livePrisma.customer.count({ where: { accountLedger: { is: null }, deletedAt: null } }),
-    livePrisma.supplier.count({ where: { accountLedger: { is: null } } }),
+    livePrisma.supplier.count({ where: { accountLedger: { is: null }, deletedAt: null } }),
     livePrisma.accountingPeriod.findMany({
       where: { isClosed: false },
       orderBy: { startDate: "asc" },
