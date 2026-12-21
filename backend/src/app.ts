@@ -6,6 +6,7 @@ import path from "path";
 import apiRoutes from "./routes/index.routes";
 
 import { errorMiddleware } from "./middleware/error.middleware";
+import { restoreContextMiddleware } from "./middleware/restoreContext.middleware";
 import { env, isProduction } from "./config/env";
 
 const app: Application = express();
@@ -63,6 +64,7 @@ app.use(
     allowedHeaders: [
       "Content-Type",
       "Authorization",
+      "X-Restore-Id",
       "ngrok-skip-browser-warning",
       "Bypass-Tunnel-Reminder",
     ],
@@ -133,7 +135,7 @@ app.get("/", (req, res) => {
   });
 });
 
-app.use("/api", apiRoutes);
+app.use("/api", restoreContextMiddleware, apiRoutes);
 
 /** Route Not Found Handler*/
 app.use((_req, res) => {

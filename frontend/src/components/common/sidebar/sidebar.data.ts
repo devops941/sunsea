@@ -146,6 +146,18 @@ export const sidebarItems: SidebarItem[] = [
           { title: "Audit Logs", path: "/audit-logs", permission: "audit-reports.view" },
         ],
       },
+      // ── 4. Backup & Restore ──
+      {
+        title: "Backup & Restore",
+        children: [
+          { title: "Backup & Schedules", path: "/backup-restore/backups", permission: "backup-restore.view" },
+          { title: "Backup History & Logs", path: "/backup-restore/history", permission: "backup-restore.view" },
+          { title: "Upload Backup File", path: "/backup-restore/upload", permission: "backup-restore.restore" },
+          { title: "Restore / View Backup", path: "/backup-restore/restore", permission: "backup-restore.restore" },
+          { title: "Restore History & Verify", path: "/backup-restore/restores", permission: "backup-restore.view" },
+          { title: "Clear Live Data", path: "/backup-restore/clear-live", permission: "backup-restore.delete" },
+        ],
+      },
     ],
     activePaths: [
       "/settings/company",
@@ -153,6 +165,7 @@ export const sidebarItems: SidebarItem[] = [
       "/email-config",
       "/settings/invoice",
       "/audit-logs",
+      "/backup-restore",
       "/roles",
       "/role-permissions",
       "/departments",
@@ -174,6 +187,7 @@ export const sidebarItems: SidebarItem[] = [
       "email-config.view",
       "invoice-settings.view",
       "audit-reports.view",
+      "backup-restore.view",
       "employees.view",
       "machines.view",
       "shifts.view",

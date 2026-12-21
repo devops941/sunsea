@@ -8,6 +8,7 @@ import { injectStore } from './api/apiClient';
 import App from './App';
 import { ThemeProvider } from './providers/ThemeProvider';
 import ThemedToastContainer from './components/common/ThemedToastContainer';
+import { getRouterBasename } from './utils/restoreViewContext';
 
 
 // Custom CSS
@@ -26,7 +27,7 @@ ReactDOM.createRoot(
   <React.StrictMode>
     <Provider store={store}>
       <ThemeProvider>
-        <BrowserRouter>
+        <BrowserRouter basename={getRouterBasename()}>
           <App />
 
           <ThemedToastContainer />

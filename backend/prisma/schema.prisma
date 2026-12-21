@@ -2732,4 +2732,91 @@ model StockJournalItem {
   @@map("stock_journal_items")
 }
 
+// ─── Backup & Restore Module Tables (Live Metadata Only) ─────────────────────
+
+model BackupRecord {
+  id             String    @id @default(uuid()) @db.Uuid
+  backupCode     String    @unique @db.VarChar(60)
+  fileName       String    @db.VarChar(255)
+  filePath       String?   @db.VarChar(500)
+  scope          String    @default("FULL") @db.VarChar(40)
+  scopeDetails   Json?
+  mode           String    @default("MANUAL") @db.VarChar(40)
+  status         String    @default("COMPLETED") @db.VarChar(40)
+  encrypted      Boolean   @default(false)
+  sizeBytes      BigInt    @default(0)
+  checksumSha256 String?   @db.VarChar(128)
+  appVersion     String?   @db.VarChar(40)
+  schemaVersion  String?   @db.VarChar(80)
+  rowCountTotal  Int       @default(0)
+  storageTarget  String    @default("LOCAL") @db.VarChar(40)
+  durationMs     Int?
+  errorMessage   String?   @db.Text
+  notes          String?   @db.Text
+  createdBy      String?   @db.VarChar(100)
+  createdByName  String?   @db.VarChar(150)
+  createdAt      DateTime  @default(now()) @db.Timestamptz(6)
+  expiresAt      DateTime? @db.Timestamptz(6)
+
+  @@index([createdAt])
+  @@index([status])
+  @@index([scope])
+  @@map("backup_records")
+}
+
+model BackupSchedule {
+  id             String    @id @default(uuid()) @db.Uuid
+  name           String    @db.VarChar(150)
+  frequency      String    @default("DAILY") @db.VarChar(30)
+  cronExpression String    @db.VarChar(80)
+  timeOfDay      String    @default("02:00") @db.VarChar(10)
+  dayOfWeek      Int?
+  dayOfMonth     Int?
+  scope          String    @default("FULL") @db.VarChar(40)
+  financialYear  String?   @db.VarChar(30)
+  encryptWithKey Boolean   @default(false)
+  retentionDays  Int       @default(30)
+  storageTarget  String    @default("LOCAL") @db.VarChar(40)
+  cloudConfig    Json?
+  isActive       Boolean   @default(true)
+  lastRunAt      DateTime? @db.Timestamptz(6)
+  lastStatus     String?   @db.VarChar(40)
+  lastError      String?   @db.Text
+  nextRunAt      DateTime? @db.Timestamptz(6)
+  createdBy      String?   @db.VarChar(100)
+  createdAt      DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt      DateTime  @updatedAt @db.Timestamptz(6)
+
+  @@index([isActive])
+  @@map("backup_schedules")
+}
+
+model RestoreSession {
+  id               String    @id @default(uuid()) @db.Uuid
+  restoreId        String    @unique @db.VarChar(80)
+  schemaName       String?   @db.VarChar(100)
+  backupRecordId   String?   @db.VarChar(80)
+  sourceFileName   String    @db.VarChar(255)
+  uploadedFilePath String?   @db.VarChar(500)
+  mode             String    @default("VIEW_RESTORE") @db.VarChar(40)
+  status           String    @default("ACTIVE") @db.VarChar(40)
+  scope            String    @default("FULL") @db.VarChar(40)
+  backupCreatedAt  DateTime? @db.Timestamptz(6)
+  appVersion       String?   @db.VarChar(40)
+  schemaVersion    String?   @db.VarChar(80)
+  checksumSha256   String?   @db.VarChar(128)
+  rowCountTotal    Int       @default(0)
+  notes            String?   @db.Text
+  restoredBy       String?   @db.VarChar(100)
+  restoredByName   String?   @db.VarChar(150)
+  createdAt        DateTime  @default(now()) @db.Timestamptz(6)
+  cleanedAt        DateTime? @db.Timestamptz(6)
+  cleanedBy        String?   @db.VarChar(100)
+
+  @@index([status])
+  @@index([createdAt])
+  @@map("restore_sessions")
+}
+
+
 

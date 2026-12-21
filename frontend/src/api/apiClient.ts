@@ -1,4 +1,5 @@
 import axios from "axios";
+import { getActiveRestoreId } from "../utils/restoreViewContext";
 
 let storeRef: any;
 
@@ -27,6 +28,10 @@ apiClient.interceptors.request.use(
             if (token) {
                 config.headers.Authorization = `Bearer ${token}`;
             }
+        }
+        const activeRestoreId = getActiveRestoreId();
+        if (activeRestoreId) {
+            config.headers["X-Restore-Id"] = activeRestoreId;
         }
         const isFormData = config.data instanceof FormData;
 

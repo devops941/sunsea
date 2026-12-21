@@ -8,6 +8,7 @@ import { prisma } from "./config/prisma";
 import { bootstrapAdmin } from "./utils/bootstrapAdmin";
 import { initSocket } from "./socket/socket";
 import { initScheduler } from "./modules/inventory/jobs/scheduler";
+import { backupRestoreService } from "./modules/backup-restore/backupRestore.service";
 import { accountsService } from "./modules/accounts/accounts.service";
 // Global BigInt serialization for JSON responses (reconnected)
 // This ensures all BigInt values are converted to strings when Express calls JSON.stringify.
@@ -38,6 +39,7 @@ const startServer = async (): Promise<void> => {
 
     initSocket(server);
     initScheduler();
+    backupRestoreService.initBackupScheduler();
 
     server.listen(PORT, () => {
       console.log(

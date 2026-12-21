@@ -1,4 +1,4 @@
-import { prisma } from "../../config/prisma";
+import { prisma, isRestoreContext } from "../../config/prisma";
 import { LedgerType, VoucherType, Prisma } from "@prisma/client";
 import { ApiError } from "../../utils/ApiError";
 import { CreateLedgerInput, UpdateLedgerInput } from "./accounts.types";
@@ -46,6 +46,9 @@ class AccountsService {
    * Transactional callers always run inline (correctness inside the tx boundary).
    */
   async ensureSystemLedgersExist(txClient?: Prisma.TransactionClient) {
+    if (isRestoreContext()) {
+      return;
+    }
     if (txClient) {
       return this._doEnsureSystemLedgersExist(txClient);
     }

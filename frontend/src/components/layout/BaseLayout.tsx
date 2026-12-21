@@ -10,6 +10,8 @@ import ShortcutPanel from '../ui/ShortcutPanel/ShortcutPanel';
 import Calculator from '../ui/Calculator/Calculator';
 import { useGlobalShortcuts } from '../../hooks/useGlobalShortcuts';
 import { getImageUrl } from "../../utils/ImageUrls";
+import { getActiveRestoreId, exitRestoreView } from '../../utils/restoreViewContext';
+import backupRestoreService, { type RestoreSessionInfo } from '../../services/backupRestoreService';
 
 const BaseLayout = () => {
   const [showSidebar, setShowSidebar] = useState(false);
@@ -17,6 +19,37 @@ const BaseLayout = () => {
   const location = useLocation();
   const { user } = useAppSelector((state) => state.auth);
   const { data: company } = useAppSelector((state) => state.company);
+  const activeRestoreId = getActiveRestoreId();
+  const [restoreInfo, setRestoreInfo] = useState<RestoreSessionInfo | null>(null);
+  const [restoreError, setRestoreError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!activeRestoreId) {
+      setRestoreInfo(null);
+      setRestoreError(null);
+      return;
+    }
+    let cancelled = false;
+    backupRestoreService
+      .getRestoreSessionInfo(activeRestoreId)
+      .then((info) => {
+        if (cancelled) return;
+        if (info.mode !== 'VIEW_RESTORE' || (info.status !== 'ACTIVE' && info.status !== 'FILE_ONLY_REMOVED')) {
+          setRestoreError('This restored snapshot has been removed or is no longer active.');
+        } else {
+          setRestoreInfo(info);
+          setRestoreError(null);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setRestoreError(`Restore session "${activeRestoreId}" was not found or has been deleted.`);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeRestoreId]);
 
   // ── Shortcut panel: closed by default, opens only when toggled ──
   const [panelOpen, setPanelOpen] = useState<boolean>(false);
@@ -103,13 +136,58 @@ const BaseLayout = () => {
         {/* Horizontal Navigation (Large screens) */}
         <HorizontalNav />
 
+        {/* Active Restore View Read-Only Banner */}
+        {activeRestoreId && (
+          <div className="bg-amber-50 dark:bg-amber-950/50 border-b border-amber-300/80 dark:border-amber-700/60 px-3 sm:px-6 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
+            <div className="flex items-center gap-2 text-amber-900 dark:text-amber-200 font-semibold min-w-0">
+              <span className="inline-flex items-center px-2 py-0.5 rounded bg-amber-600 text-white text-[10px] font-black uppercase tracking-wider shrink-0">
+                Read-Only Snapshot
+              </span>
+              <span className="truncate">
+                {restoreError
+                  ? restoreError
+                  : `Viewing backup of ${
+                      restoreInfo?.backupCreatedAt
+                        ? new Date(restoreInfo.backupCreatedAt).toLocaleString('en-IN')
+                        : '...'
+                    } (${activeRestoreId}) — Live database untouched`}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => exitRestoreView()}
+              className="px-2.5 py-0.5 rounded bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold cursor-pointer transition-colors shrink-0"
+            >
+              Exit Restore View
+            </button>
+          </div>
+        )}
+
         {/* Content row: main + shortcut panel side by side */}
         <div className="flex flex-1 min-h-0 overflow-hidden">
 
           {/* Main Content */}
           <main className="flex-1 h-full w-full min-w-0 overflow-y-auto bg-page">
             <div className="layout-content-wrapper w-full max-w-[1920px] mx-auto px-3 sm:px-4 md:px-6 lg:px-8  h-full flex flex-col">
-              <Outlet />
+              {restoreError ? (
+                <div className="my-12 mx-auto max-w-lg rounded-2xl border border-rose-300 dark:border-rose-800 bg-white dark:bg-card p-6 text-center shadow-lg">
+                  <h2 className="text-lg font-bold text-rose-600 dark:text-rose-400 mb-2">
+                    Restore Snapshot Unavailable
+                  </h2>
+                  <p className="text-sm text-slate-600 dark:text-slate-300 mb-4">
+                    {restoreError}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => exitRestoreView()}
+                    className="px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-sm font-bold cursor-pointer"
+                  >
+                    Return to Live ERP
+                  </button>
+                </div>
+              ) : (
+                <Outlet />
+              )}
             </div>
           </main>
 
